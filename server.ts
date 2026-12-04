@@ -4,7 +4,7 @@ import path from 'path';
 import { promises as fs } from 'fs';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -13,6 +13,22 @@ function createGeminiClient(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function createDecisionsGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -1451,6 +1467,635 @@ async function startServer() {
       };
       await fs.writeFile(telemetryLearningPath, JSON.stringify(next, null, 2), 'utf8');
       res.json({ success: true, learning: next });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ============================================================================
+  // Multi-Cloud Secure API Gateway & Offline-First CRDT Sync Journal
+  // ============================================================================
+  type CloudRegionId = 'gcp-us-east5' | 'aws-us-west-2' | 'eu-sovereign-central' | 'edge-field-mesh';
+
+  interface GatewaySyncJournalEntry {
+    ackId: string;
+    idempotencyKey: string;
+    region: CloudRegionId;
+    packetId: string;
+    algorithm: string;
+    hmacSha256Hex: string;
+    rsBlockLength: number;
+    rsParitySymbols: number;
+    vectorClock: Record<string, number>;
+    sha256Envelope: string;
+    receivedAt: number;
+  }
+
+  interface GatewayAnomalyReport {
+    reportId: string;
+    corridor: string;
+    severity: string;
+    lyapunovExponent: number;
+    spectralConditionNumber: number;
+    commutatorNorm: number;
+    galoisParityHex: string;
+    recordedAt: number;
+  }
+
+  interface GatewayStoreRecord {
+    totalRequests: number;
+    deduplicatedCount: number;
+    lastRegion: CloudRegionId;
+    journal: GatewaySyncJournalEntry[];
+    anomalyReports: GatewayAnomalyReport[];
+  }
+
+  const gatewaySyncLogPath = path.join(sparsebundleRoot, 'gateway-sync-log.json');
+
+  const CLOUD_REGIONS: Array<{
+    id: CloudRegionId;
+    provider: string;
+    endpoint: string;
+    jurisdiction: string;
+    baseLatencyMs: number;
+    circuitState: 'CLOSED' | 'HALF_OPEN';
+  }> = [
+    {
+      id: 'gcp-us-east5',
+      provider: 'Google Cloud Run',
+      endpoint: 'https://us-east5.gateway.nexus-core.internal/v2/sync',
+      jurisdiction: 'US-EAST5 (Primary)',
+      baseLatencyMs: 14,
+      circuitState: 'CLOSED',
+    },
+    {
+      id: 'aws-us-west-2',
+      provider: 'AWS EKS Mesh',
+      endpoint: 'https://us-west-2.gateway.nexus-core.internal/v2/sync',
+      jurisdiction: 'US-WEST2 (Failover)',
+      baseLatencyMs: 32,
+      circuitState: 'CLOSED',
+    },
+    {
+      id: 'eu-sovereign-central',
+      provider: 'EU Sovereign Cloud',
+      endpoint: 'https://eu-central1.sovereign.nexus-core.internal/v2/sync',
+      jurisdiction: 'EU-2026 GDPR/AI-Act',
+      baseLatencyMs: 41,
+      circuitState: 'CLOSED',
+    },
+    {
+      id: 'edge-field-mesh',
+      provider: 'Offline Field Relay',
+      endpoint: 'mesh://field-crdt-relay.local/v2/sync',
+      jurisdiction: 'Air-Gapped Edge Store-Forward',
+      baseLatencyMs: 6,
+      circuitState: 'CLOSED',
+    },
+  ];
+
+  async function loadGatewayStore(): Promise<GatewayStoreRecord> {
+    await ensureSparsebundleStore();
+    try {
+      const raw = await fs.readFile(gatewaySyncLogPath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<GatewayStoreRecord>;
+      return {
+        totalRequests: typeof parsed.totalRequests === 'number' ? parsed.totalRequests : 0,
+        deduplicatedCount: typeof parsed.deduplicatedCount === 'number' ? parsed.deduplicatedCount : 0,
+        lastRegion: parsed.lastRegion || 'gcp-us-east5',
+        journal: Array.isArray(parsed.journal) ? parsed.journal.slice(-40) : [],
+        anomalyReports: Array.isArray(parsed.anomalyReports) ? parsed.anomalyReports.slice(-30) : [],
+      };
+    } catch {
+      const fresh: GatewayStoreRecord = {
+        totalRequests: 0,
+        deduplicatedCount: 0,
+        lastRegion: 'gcp-us-east5',
+        journal: [],
+        anomalyReports: [],
+      };
+      await fs.writeFile(gatewaySyncLogPath, JSON.stringify(fresh, null, 2), 'utf8');
+      return fresh;
+    }
+  }
+
+  function isValidCloudRegion(val: unknown): val is CloudRegionId {
+    return (
+      val === 'gcp-us-east5' ||
+      val === 'aws-us-west-2' ||
+      val === 'eu-sovereign-central' ||
+      val === 'edge-field-mesh'
+    );
+  }
+
+  app.get('/api/gateway/regions', async (_req, res) => {
+    try {
+      const store = await loadGatewayStore();
+      res.json({
+        success: true,
+        regions: CLOUD_REGIONS,
+        stats: {
+          totalRequests: store.totalRequests,
+          deduplicatedCount: store.deduplicatedCount,
+          lastRegion: store.lastRegion,
+          journalCount: store.journal.length,
+          anomalyReportsCount: store.anomalyReports.length,
+        },
+        journal: store.journal.slice(-15).reverse(),
+        anomalyReports: store.anomalyReports.slice(-10).reverse(),
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/gateway/sync', async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith('Bearer ') || authHeader.slice(7).trim().length < 12) {
+        return res.status(401).json({ success: false, error: 'Missing or invalid Bearer token at API Gateway.' });
+      }
+      const rawRegion = req.headers['x-cloud-region'];
+      const region: CloudRegionId = isValidCloudRegion(rawRegion) ? rawRegion : 'gcp-us-east5';
+      const idempotencyHeader = req.headers['x-idempotency-key'];
+      const idempotencyKey =
+        typeof idempotencyHeader === 'string' && idempotencyHeader.trim()
+          ? idempotencyHeader.trim().slice(0, 96)
+          : randomUUID();
+
+      const { packet, vectorClock } = (req.body || {}) as {
+        packet?: {
+          id?: string;
+          algorithm?: string;
+          ivBase64?: string;
+          rsEncodedBase64?: string;
+          hmacSha256Hex?: string;
+          rsBlockLength?: number;
+          rsParitySymbols?: number;
+        };
+        vectorClock?: Record<string, number>;
+      };
+
+      if (
+        !packet ||
+        typeof packet.id !== 'string' ||
+        typeof packet.ivBase64 !== 'string' ||
+        typeof packet.rsEncodedBase64 !== 'string' ||
+        typeof packet.hmacSha256Hex !== 'string'
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: 'Malformed E2E encrypted RS(n,k) packet payload.',
+        });
+      }
+
+      const store = await loadGatewayStore();
+      store.totalRequests += 1;
+      store.lastRegion = region;
+
+      const existing = store.journal.find((j) => j.idempotencyKey === idempotencyKey);
+      if (existing) {
+        store.deduplicatedCount += 1;
+        await fs.writeFile(gatewaySyncLogPath, JSON.stringify(store, null, 2), 'utf8');
+        return res.json({
+          success: true,
+          deduplicated: true,
+          ackId: existing.ackId,
+          entry: existing,
+        });
+      }
+
+      const ackId = `ack-${region}-${Date.now().toString(36)}`;
+      const sha256Envelope = createHash('sha256')
+        .update(`${packet.id}:${packet.hmacSha256Hex}:${region}:${idempotencyKey}`)
+        .digest('hex');
+
+      const entry: GatewaySyncJournalEntry = {
+        ackId,
+        idempotencyKey,
+        region,
+        packetId: packet.id,
+        algorithm: packet.algorithm || 'AES-256-GCM + RS-GF(256)',
+        hmacSha256Hex: packet.hmacSha256Hex,
+        rsBlockLength: Number(packet.rsBlockLength) || 0,
+        rsParitySymbols: Number(packet.rsParitySymbols) || 8,
+        vectorClock: vectorClock && typeof vectorClock === 'object' ? vectorClock : {},
+        sha256Envelope,
+        receivedAt: Date.now(),
+      };
+
+      store.journal = [...store.journal, entry].slice(-40);
+      await fs.writeFile(gatewaySyncLogPath, JSON.stringify(store, null, 2), 'utf8');
+
+      return res.json({
+        success: true,
+        deduplicated: false,
+        ackId,
+        entry,
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/gateway/anomaly-report', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const store = await loadGatewayStore();
+      const report: GatewayAnomalyReport = {
+        reportId: `anom-${Date.now().toString(36)}`,
+        corridor: typeof body.corridor === 'string' ? body.corridor.slice(0, 80) : 'Global Mesh',
+        severity: typeof body.severity === 'string' ? body.severity.slice(0, 40) : 'NOMINAL',
+        lyapunovExponent: Number(body.lyapunovExponent) || 0,
+        spectralConditionNumber: Number(body.spectralConditionNumber) || 1,
+        commutatorNorm: Number(body.commutatorNorm) || 0,
+        galoisParityHex: typeof body.galoisParityHex === 'string' ? body.galoisParityHex.slice(0, 16) : '0000',
+        recordedAt: Date.now(),
+      };
+      store.anomalyReports = [...store.anomalyReports, report].slice(-30);
+      await fs.writeFile(gatewaySyncLogPath, JSON.stringify(store, null, 2), 'utf8');
+      res.json({ success: true, report });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ============================================================================
+  // Server-Side Gemini 4 Hydrogen, Embedding 2 & Decisions API Endpoints
+  // ============================================================================
+  app.post('/api/gemini/anomaly-brief', async (req, res) => {
+    try {
+      const { trendFit, eigenModes, spectralConditionNumber, commutatorFrobeniusNorm, anomalyCount, latestSeverity, recentPoints } =
+        req.body || {};
+      const ai = createGeminiClient();
+      const prompt = `Analyze this live 6D logistics abstract algebra & calculus tensor state and return structured triage guidance.
+Polynomial-Exponential Fit: ${JSON.stringify(trendFit || {})}
+Top Eigenmodes: ${JSON.stringify(Array.isArray(eigenModes) ? eigenModes.slice(0, 3) : [])}
+Spectral Condition Number kappa(H): ${spectralConditionNumber}
+Lie Commutator Norm ||[J,H]||_F: ${commutatorFrobeniusNorm}
+Detected Anomalies: ${anomalyCount}, Latest Severity: ${latestSeverity}
+Recent Points: ${JSON.stringify(Array.isArray(recentPoints) ? recentPoints.slice(-5) : [])}`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              headline: { type: Type.STRING },
+              rootCauseDimension: { type: Type.STRING },
+              stabilityAssessment: { type: Type.STRING },
+              recommendedGatewayAction: { type: Type.STRING },
+              confidencePct: { type: Type.NUMBER },
+            },
+            required: ['headline', 'rootCauseDimension', 'stabilityAssessment', 'recommendedGatewayAction', 'confidencePct'],
+          },
+        },
+      });
+      const parsed = JSON.parse(response.text || '{}');
+      res.json({ success: true, brief: parsed });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/gemini/search-grounding', async (req, res) => {
+    try {
+      const { query } = req.body || {};
+      const safeQuery = typeof query === 'string' && query.trim() ? query.trim().slice(0, 500) : '';
+      if (!safeQuery) {
+        return res.status(400).json({ success: false, error: 'Query string is required.' });
+      }
+      const ai = createGeminiClient();
+      // Do NOT include responseMimeType / responseSchema alongside googleSearch grounding
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: safeQuery,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          tools: [{ googleSearch: {} }],
+        },
+      });
+
+      const candidate = response.candidates?.[0];
+      const chunks =
+        (candidate as { groundingMetadata?: { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }> } } | undefined)
+          ?.groundingMetadata?.groundingChunks || [];
+      const sources = chunks
+        .filter((c) => c.web?.uri)
+        .map((c) => ({
+          title: c.web?.title || c.web?.uri || 'Web Source',
+          uri: c.web!.uri!,
+        }));
+
+      res.json({
+        success: true,
+        text: response.text || '',
+        sources,
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  function cosineSimilarity(a: number[], b: number[]): number {
+    const len = Math.min(a.length, b.length);
+    let dot = 0;
+    let na = 0;
+    let nb = 0;
+    for (let i = 0; i < len; i++) {
+      dot += a[i] * b[i];
+      na += a[i] * a[i];
+      nb += b[i] * b[i];
+    }
+    return dot / Math.max(1e-12, Math.sqrt(na) * Math.sqrt(nb));
+  }
+
+  app.post('/api/gemini/embed-similarity', async (req, res) => {
+    try {
+      const { queryText, candidates } = req.body || {};
+      const safeQuery = typeof queryText === 'string' && queryText.trim() ? queryText.trim().slice(0, 1200) : '';
+      const candList: string[] = Array.isArray(candidates)
+        ? candidates.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).slice(0, 6)
+        : [
+            'Failover multi-cloud sync gateway to eu-sovereign-central with Reed-Solomon ECC verification',
+            'Rebalance ocean-air logistics corridor latency and dampen polynomial-exponential drift',
+            'Initiate offline CRDT split-brain vector-clock merge across edge-field-mesh nodes',
+            'Dispatch symplectic Routhian Poincaré conservation report to Google Sheets & Docs',
+          ];
+
+      if (!safeQuery) {
+        return res.status(400).json({ success: false, error: 'queryText is required.' });
+      }
+
+      const ai = createGeminiClient();
+      const contentsToEmbed = [safeQuery, ...candList];
+      const embResponse = await ai.models.embedContent({
+        model: 'gemini-embedding-2',
+        contents: contentsToEmbed,
+      });
+
+      const embeddings = embResponse.embeddings || [];
+      const queryVec = embeddings[0]?.values || [];
+      if (queryVec.length === 0) {
+        return res.status(502).json({ success: false, error: 'Embedding API returned empty vector.' });
+      }
+
+      const ranked = candList
+        .map((label, idx) => {
+          const vec = embeddings[idx + 1]?.values || [];
+          const score = vec.length > 0 ? cosineSimilarity(queryVec, vec) : 0;
+          return {
+            label,
+            similarity: Number(score.toFixed(4)),
+          };
+        })
+        .sort((a, b) => b.similarity - a.similarity);
+
+      res.json({
+        success: true,
+        model: 'gemini-embedding-2',
+        dimensions: queryVec.length,
+        ranked,
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/gemini/decision-triage', async (req, res) => {
+    try {
+      const { telemetrySummary } = req.body || {};
+      const safeInput =
+        typeof telemetrySummary === 'string' && telemetrySummary.trim()
+          ? telemetrySummary.trim().slice(0, 3000)
+          : '';
+      if (!safeInput) {
+        return res.status(400).json({ success: false, error: 'telemetrySummary is required.' });
+      }
+
+      const decisionsAi = createDecisionsGeminiClient();
+      const result = await decisionsAi.decisions.create({
+        model: 'gemini-decision-1',
+        input: safeInput,
+        questions: {
+          escalate_failover: {
+            type: 'noul',
+            instructions: 'Does this logistics and spectral telemetry state warrant immediate multi-cloud failover escalation?',
+            criteria: {
+              true_description: 'Exponential divergence, latency spike, or commutator instability indicates anomalous escalation.',
+              false_description: 'Trajectory and spectral condition remain bounded within nominal thresholds.',
+            },
+          },
+          routing_policy: {
+            type: 'choice',
+            instructions: 'Which operational remediation protocol should the gateway prioritize?',
+            criteria: {
+              nominal_monitor: 'Continue standard encrypted telemetry cadence.',
+              reed_solomon_resync: 'Trigger Reed-Solomon ECC parity replay and packet validation.',
+              cloud_region_failover: 'Shift active gateway traffic to eu-sovereign-central or aws-us-west-2.',
+              crdt_split_brain_merge: 'Reconcile offline node state via vector-clock CRDT merge.',
+            },
+          },
+          severity_score: {
+            type: 'score',
+            instructions: 'Rate operational urgency from minimal noise to critical exponential anomaly.',
+            criteria: [
+              'Nominal bounded state',
+              'Minor linear drift observed',
+              'Moderate multi-dimensional residual elevation',
+              'Severe non-commuting trajectory divergence',
+              'Critical exponential shock requiring immediate failover',
+            ],
+          },
+        },
+      });
+
+      res.json({
+        success: true,
+        model: 'gemini-decision-1',
+        answers: result.answers || {},
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/gemini/chat-stream', async (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+
+    try {
+      const { prompt, contextData } = req.body || {};
+      const safePrompt =
+        typeof prompt === 'string' && prompt.trim()
+          ? prompt.trim().slice(0, 4000)
+          : 'Analyze this payload.';
+      const safeContext =
+        typeof contextData === 'string' ? contextData.slice(0, 12000) : '';
+
+      const ai = createGeminiClient();
+      const stream = await ai.models.generateContentStream({
+        model: 'gemini-4-hydrogen',
+        contents: `Analyze this Nexus telemetry / code context rigorously and answer the prompt.\n\nContext:\n\`\`\`\n${safeContext}\n\`\`\`\n\nPrompt: ${safePrompt}`,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      for await (const chunk of stream) {
+        if (chunk.text) {
+          res.write(`data: ${JSON.stringify({ text: chunk.text })}\n\n`);
+        }
+      }
+      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+      res.end();
+    } catch (err) {
+      res.write(`data: ${JSON.stringify({ error: err instanceof Error ? err.message : String(err) })}\n\n`);
+      res.end();
+    }
+  });
+
+  // ============================================================================
+  // Autonomous Digital Twin & Proof-of-Work Mining API
+  // ============================================================================
+  const { AutonomousDigitalTwin } = await import('./src/modules/AutonomousDigitalTwinEngine');
+  const { publicDatasetsIngestor } = await import('./src/modules/PublicDatasetsIngestor');
+  const { powMiningEngine } = await import('./src/modules/ProofOfWorkMiningEngine');
+  const { sphericalLatticeEncoder } = await import('./src/modules/SphericalLatticeCryptographicEncoder');
+
+  const globalTwin = new AutonomousDigitalTwin('Nexus AXS Enterprise Twin', 31, 104729);
+
+  // Seed initial twin asset hierarchy
+  globalTwin.add_asset({ nodeId: 'prod_root', label: 'AXS Digital Twin Root', layer: 0, nodeType: 'product', primeId: 2, stiffnessPrior: 1.0, stiffnessEst: 1.0, uncertainty: 0.1, healthIndex: 1.0, isReanchoredOrphan: false, x: 0, y: 0, vx: 0, vy: 0, merkleHash: '' });
+  globalTwin.add_asset({ nodeId: 'story_1', label: 'Story 1: Foundation & Seismic Base', layer: 1, nodeType: 'story', parentId: 'prod_root', primeId: 3, stiffnessPrior: 1.2, stiffnessEst: 1.18, uncertainty: 0.08, healthIndex: 0.98, isReanchoredOrphan: false, x: 0, y: 0, vx: 0, vy: 0, merkleHash: '' });
+  globalTwin.add_asset({ nodeId: 'story_2', label: 'Story 2: Core Steel Frame & Dampers', layer: 2, nodeType: 'story', parentId: 'prod_root', primeId: 5, stiffnessPrior: 1.0, stiffnessEst: 0.99, uncertainty: 0.11, healthIndex: 0.95, isReanchoredOrphan: false, x: 0, y: 0, vx: 0, vy: 0, merkleHash: '' });
+  globalTwin.add_asset({ nodeId: 'col_101', label: 'Column 101 (Seismic Sensor)', layer: 3, nodeType: 'column', parentId: 'story_1', primeId: 7, stiffnessPrior: 1.1, stiffnessEst: 1.05, uncertainty: 0.12, healthIndex: 0.92, isReanchoredOrphan: false, x: 0, y: 0, vx: 0, vy: 0, merkleHash: '' });
+  globalTwin.add_asset({ nodeId: 'beam_201', label: 'Beam 201 (FinTech Load Cell)', layer: 3, nodeType: 'beam', parentId: 'story_2', primeId: 11, stiffnessPrior: 0.95, stiffnessEst: 0.94, uncertainty: 0.10, healthIndex: 0.96, isReanchoredOrphan: false, x: 0, y: 0, vx: 0, vy: 0, merkleHash: '' });
+
+  globalTwin.link_assets('prod_root', 'story_1', 'ORCHESTRATES', 1.1);
+  globalTwin.link_assets('prod_root', 'story_2', 'ORCHESTRATES', 1.0);
+  globalTwin.link_assets('story_1', 'col_101', 'SUPPORTS', 1.2);
+  globalTwin.link_assets('story_2', 'beam_201', 'LOAD_PATH', 1.15);
+
+  app.get('/api/twin/state', async (_req, res) => {
+    try {
+      res.json({
+        success: true,
+        twinName: globalTwin.twinName,
+        epoch: globalTwin.epoch,
+        merkleRoot: globalTwin.tree.merkleRoot,
+        nestedTree: globalTwin.tree.exportNestedTree(),
+        edges: globalTwin.edges,
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/twin/interval', async (req, res) => {
+    try {
+      const datasets = await publicDatasetsIngestor.fetchLivePublicDatasets();
+      const telemetry: Record<string, number[]> = {
+        col_101: datasets.map((d) => d.value * 1.2),
+        beam_201: datasets.map((d) => d.volatility * 10.0 + 10.5),
+      };
+
+      const result = globalTwin.run_autonomous_interval(telemetry, 25);
+      const datasetSig = createHash('sha256').update(JSON.stringify(datasets)).digest('hex').substring(0, 16);
+      const minedBlock = powMiningEngine.mineBlock(globalTwin.tree.merkleRoot, datasetSig);
+
+      res.json({
+        success: true,
+        intervalReport: result,
+        datasetsCount: datasets.length,
+        minedBlock,
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/twin/datasets', async (_req, res) => {
+    try {
+      const datasets = await publicDatasetsIngestor.fetchLivePublicDatasets();
+      res.json({ success: true, datasets });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/pow/mine', async (req, res) => {
+    try {
+      const { scheme, difficulty } = req.body || {};
+      if (scheme === 'totient-prime' || scheme === 'sha256' || scheme === 'algebraic-tensor') {
+        powMiningEngine.setActiveScheme(scheme);
+      }
+      if (typeof difficulty === 'number' && Number.isFinite(difficulty)) {
+        powMiningEngine.setDifficulty(difficulty);
+      }
+      const datasets = await publicDatasetsIngestor.fetchLivePublicDatasets();
+      const datasetSig = createHash('sha256').update(JSON.stringify(datasets)).digest('hex').substring(0, 16);
+      const block = powMiningEngine.mineBlock(globalTwin.tree.merkleRoot, datasetSig);
+
+      res.json({
+        success: true,
+        block,
+        powStatus: powMiningEngine.getStatus(),
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/pow/status', async (_req, res) => {
+    try {
+      res.json({
+        success: true,
+        status: powMiningEngine.getStatus(),
+        chain: powMiningEngine.getChain(),
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/lattice/state', (_req, res) => {
+    try {
+      res.json({
+        success: true,
+        radius: sphericalLatticeEncoder.radius,
+        cellsCount: sphericalLatticeEncoder.cells.length,
+        merkleRoot: sphericalLatticeEncoder.merkleRoot,
+        latticeStateHash: sphericalLatticeEncoder.latticeStateHash,
+        cells: sphericalLatticeEncoder.cells.slice(0, 48),
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/lattice/encode', (req, res) => {
+    try {
+      const { secretKey } = req.body || {};
+      const keyHex = typeof secretKey === 'string' && secretKey.length > 0 ? secretKey : createHash('sha256').update(String(Date.now())).digest('hex');
+      const result = sphericalLatticeEncoder.encodeDataIntoLattice(keyHex);
+      res.json({ ...result });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/lattice/solve', (req, res) => {
+    try {
+      const { targetPrefix } = req.body || {};
+      const prefix = typeof targetPrefix === 'string' ? targetPrefix : '00';
+      const result = sphericalLatticeEncoder.solveLatticeChallenge(prefix);
+      res.json({ ...result, merkleRoot: sphericalLatticeEncoder.merkleRoot });
     } catch (err) {
       res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
     }

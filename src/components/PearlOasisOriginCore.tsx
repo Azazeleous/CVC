@@ -12,6 +12,7 @@ import {
 } from '../modules/PearlOasisPackage';
 
 const HYPER_EDGE_VS = `
+  precision highp float;
   attribute float aW;
   uniform mat4 uRot4D;
   uniform float uWDist;
@@ -25,7 +26,7 @@ const HYPER_EDGE_VS = `
 `;
 
 const HYPER_EDGE_FS = `
-  precision mediump float;
+  precision highp float;
   uniform vec3 uColA;
   uniform vec3 uColB;
   uniform vec3 uColC;
@@ -38,6 +39,7 @@ const HYPER_EDGE_FS = `
 `;
 
 const QUANTUM_ROSE_VS = `
+  precision highp float;
   varying vec2 vUv;
   void main() {
     vUv = uv * 2.0 - 1.0;
@@ -46,7 +48,7 @@ const QUANTUM_ROSE_VS = `
 `;
 
 const QUANTUM_ROSE_FS = `
-  precision mediump float;
+  precision highp float;
   varying vec2 vUv;
   uniform float uTime;
   uniform float uEigenstates;
@@ -104,6 +106,7 @@ const MICRODOT_PROJ_GLSL = `
 `;
 
 const MICRODOT_POINTS_VS = `
+  precision highp float;
   attribute vec3 aWUV;
   attribute float aHueGrade;
   uniform mat4 uRot4D;
@@ -124,7 +127,7 @@ const MICRODOT_POINTS_VS = `
 `;
 
 const MICRODOT_POINTS_FS = `
-  precision mediump float;
+  precision highp float;
   varying float vHue;
   ${MICRODOT_PROJ_GLSL}
   void main() {
@@ -146,6 +149,7 @@ const MICRODOT_POINTS_FS = `
 `;
 
 const MICRODOT_LINES_VS = `
+  precision highp float;
   attribute vec3 aWUV;
   attribute float aHueGrade;
   uniform mat4 uRot4D;
@@ -164,7 +168,7 @@ const MICRODOT_LINES_VS = `
 `;
 
 const MICRODOT_LINES_FS = `
-  precision mediump float;
+  precision highp float;
   varying float vHue;
   ${MICRODOT_PROJ_GLSL}
   void main() {
@@ -174,6 +178,7 @@ const MICRODOT_LINES_FS = `
 `;
 
 const ORIGIN_SPHERE_FRESNEL_VS = `
+  precision highp float;
   varying vec3 vNormal;
   varying vec3 vWorldPos;
   varying vec3 vLocalPos;
@@ -187,7 +192,7 @@ const ORIGIN_SPHERE_FRESNEL_VS = `
 `;
 
 const ORIGIN_SPHERE_FRESNEL_FS = `
-  precision mediump float;
+  precision highp float;
   uniform float uTime;
   uniform float uSierpinskiBoost;
   uniform float uAudioRms;

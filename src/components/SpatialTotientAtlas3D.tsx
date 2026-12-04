@@ -26,6 +26,7 @@ const MAX_POINCARE_MARKERS = 160;
 const MAX_T2_ORBIT_POINTS = 220;
 
 const FRACTAL_TORUS_VS = `
+  precision highp float;
   varying vec2 vUv;
   varying vec3 vWorldPos;
   varying vec3 vNormal;
@@ -43,7 +44,7 @@ const FRACTAL_TORUS_VS = `
 `;
 
 const FRACTAL_TORUS_FS = `
-  precision mediump float;
+  precision highp float;
   varying vec2 vUv;
   varying vec3 vWorldPos;
   varying vec3 vNormal;

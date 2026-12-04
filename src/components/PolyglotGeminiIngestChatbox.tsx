@@ -41,11 +41,11 @@ cluster_config = {
     if (!promptInput.trim() || loadingAI) return;
     const userMsg = promptInput.trim();
     setPromptInput('');
-    setChatMessages((prev) => [...prev, { role: 'user', content: userMsg }]);
+    setChatMessages((prev) => [...prev, { role: 'user', content: userMsg }, { role: 'assistant', content: '' }]);
     setLoadingAI(true);
 
     try {
-      const res = await fetch('/api/gemini-chat', {
+      const res = await fetch('/api/gemini/chat-stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -53,14 +53,53 @@ cluster_config = {
           contextData: polyglotInput,
         }),
       });
-      const data = await res.json();
-      if (data.success && data.text) {
-        setChatMessages((prev) => [...prev, { role: 'assistant', content: data.text }]);
-      } else {
-        setChatMessages((prev) => [...prev, { role: 'assistant', content: `Error from Gemini AI: ${data.error || 'Unknown error'}` }]);
+      if (!res.ok || !res.body) {
+        throw new Error(`Streaming request failed (${res.status})`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulated = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || '';
+        for (const ev of events) {
+          const line = ev.trim();
+          if (!line.startsWith('data:')) continue;
+          const payload = JSON.parse(line.slice(5).trim()) as { text?: string; error?: string; done?: boolean };
+          if (payload.error) throw new Error(payload.error);
+          if (payload.text) {
+            accumulated += payload.text;
+            setChatMessages((prev) => {
+              const copy = [...prev];
+              copy[copy.length - 1] = { role: 'assistant', content: accumulated };
+              return copy;
+            });
+          }
+        }
+      }
+
+      if (!accumulated) {
+        setChatMessages((prev) => {
+          const copy = [...prev];
+          copy[copy.length - 1] = { role: 'assistant', content: 'No response generated.' };
+          return copy;
+        });
       }
     } catch (err: any) {
-      setChatMessages((prev) => [...prev, { role: 'assistant', content: `Network/API Error: ${err.message}` }]);
+      setChatMessages((prev) => {
+        const copy = [...prev];
+        copy[copy.length - 1] = {
+          role: 'assistant',
+          content: `Network/API Error: ${err.message}`,
+        };
+        return copy;
+      });
     } finally {
       setLoadingAI(false);
     }
@@ -71,14 +110,14 @@ cluster_config = {
       {/* Header Banner */}
       <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-500/15 via-cyan-500/10 to-fuchsia-500/15 border border-emerald-400/40 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <FileCode className="w-6 h-6 text-emerald-400 animate-pulse" />
+          <FileCode className="w-6 h-6 text-emerald-400" />
           <div>
-            <div className="font-bold text-sm text-emerald-200">POLYGLOT STATE INGESTION & GEMINI CHATBOX ASSISTANT</div>
-            <div className="text-white/60 text-[11px]">Accepts Python, JSON, YAML, CSV, Markdown, and Code payloads integrated with Gemini AI</div>
+            <div className="font-bold text-sm text-emerald-200">POLYGLOT STATE INGESTION &amp; GEMINI 4 STREAMING CHATBOX</div>
+            <div className="text-white/60 text-[11px]">Accepts Python, JSON, YAML, CSV, Markdown, and Code payloads integrated with Gemini 4 Hydrogen SSE</div>
           </div>
         </div>
         <div className="bg-black/60 px-3 py-1.5 rounded-xl border border-white/15 text-[11px] text-emerald-300 flex items-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5" /> Gemini API Live
+          <Sparkles className="w-3.5 h-3.5" /> Gemini 4 Stream
         </div>
       </div>
 

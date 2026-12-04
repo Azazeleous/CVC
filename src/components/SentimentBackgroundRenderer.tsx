@@ -7,6 +7,7 @@ import { terminalVisualBus, type SentimentVisualState } from '../modules/Termina
 import { WEATHER_PRESETS, weatherEnvironmentBus } from '../modules/WeatherEnvironmentBus';
 
 const SENTIMENT_BG_VERT = `
+  precision highp float;
   varying vec3 vWorldDir;
   varying vec2 vUv;
   void main() {
@@ -17,6 +18,7 @@ const SENTIMENT_BG_VERT = `
 `;
 
 const SENTIMENT_BG_FRAG = `
+  precision highp float;
   uniform float uTime;
   uniform float uValence;
   uniform float uArousal;

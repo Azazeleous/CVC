@@ -23,6 +23,7 @@ function blendThreeColors(
 }
 
 const LUNAR_PHASE_VERT = `
+  precision highp float;
   varying vec3 vNormalLocal;
   varying vec3 vPosLocal;
   void main() {
@@ -33,6 +34,7 @@ const LUNAR_PHASE_VERT = `
 `;
 
 const LUNAR_PHASE_FRAG = `
+  precision highp float;
   uniform float uPhaseAngle;
   uniform float uEclipseFactor;
   varying vec3 vNormalLocal;
@@ -65,6 +67,7 @@ const LUNAR_PHASE_FRAG = `
 `;
 
 const OCEAN_VERT = `
+  precision highp float;
   uniform float uTime;
   uniform float uWaveHeight;
   uniform float uIceFreeze;
@@ -92,6 +95,7 @@ const OCEAN_VERT = `
 `;
 
 const OCEAN_FRAG = `
+  precision highp float;
   uniform float uTime;
   uniform float uIceFreeze;
   uniform float uRainActive;

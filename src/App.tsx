@@ -3,11 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
 import { NexusCanvas } from './components/NexusCanvas';
 import { FmTransceiverOverlay } from './components/FmTransceiverOverlay';
 import { HashSidebarOverlay } from './components/HashSidebarOverlay';
-import { AdvancedModulesDashboard } from './components/AdvancedModulesDashboard';
+import { AdvancedModulesDashboard, type DashboardTabId } from './components/AdvancedModulesDashboard';
 import { GselTerminalDock } from './components/GselTerminalDock';
 import { GselDualColumnToolbar } from './components/GselDualColumnToolbar';
 import { SpirographQuantumTracker } from './components/SpirographQuantumTracker';
@@ -22,8 +22,46 @@ import { P2PAudioFMProvider } from './hooks/useP2PAudioFM';
 import { ModularPackingProvider, useModularPacking } from './hooks/useModularPacking';
 import { Cpu } from 'lucide-react';
 
+interface ErrorBoundaryState {
+  error: Error | null;
+}
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  public state: ErrorBoundaryState = { error: null };
+
+  public static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { error };
+  }
+
+  public componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Nexus Workspace boundary caught error:', error, info);
+  }
+
+  public render() {
+    if (this.state.error) {
+      return (
+        <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6 font-mono">
+          <div className="max-w-lg w-full p-6 rounded-2xl bg-black border border-rose-500/40 space-y-4">
+            <div className="text-rose-300 font-bold text-sm">WORKSPACE RECOVERY GUARD</div>
+            <div className="text-xs text-slate-300">{this.state.error.message}</div>
+            <button
+              type="button"
+              onClick={() => this.setState({ error: null })}
+              className="px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-bold cursor-pointer"
+            >
+              Restore Workspace
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function NexusWorkspace() {
   const [showModules, setShowModules] = useState(false);
+  const [dashboardTab, setDashboardTab] = useState<DashboardTabId>('anomaly');
   const [terminalOnly, setTerminalOnly] = useState(() =>
     terminalVisualBus.isTerminalOnlyMode()
   );
@@ -36,6 +74,11 @@ function NexusWorkspace() {
       setTerminalOnly(terminalVisualBus.isTerminalOnlyMode());
     });
   }, []);
+
+  const openModulesOnTab = (tab: DashboardTabId) => {
+    setDashboardTab(tab);
+    setShowModules(true);
+  };
 
   return (
     <div className="relative w-screen h-screen bg-black overflow-hidden">
@@ -53,7 +96,7 @@ function NexusWorkspace() {
           {/* Right-Side Pocket Door Icon: Nexus Modules & Settings (Double-click minimizes all open panels) */}
           <button
             type="button"
-            onClick={() => setShowModules(true)}
+            onClick={() => openModulesOnTab('anomaly')}
             onDoubleClick={(e) => {
               e.stopPropagation();
               minimizeAll();
@@ -69,16 +112,19 @@ function NexusWorkspace() {
           </button>
 
           <FmTransceiverOverlay />
-          <GselDualColumnToolbar onOpenSettings={() => setShowModules(true)} />
+          <GselDualColumnToolbar onOpenSettings={() => openModulesOnTab('anomaly')} />
           <GselTerminalDock />
           <SpirographQuantumTracker />
           <QuantumSparsebundlePanel />
           <QuantumHashMonitorOverlay />
-          <AxsSymplecticSandboxHUD />
+          <AxsSymplecticSandboxHUD onOpenDashboardTab={(tab) => openModulesOnTab(tab)} />
           <OrbHtmxTunnelModal />
 
           {showModules && (
-            <AdvancedModulesDashboard onClose={() => setShowModules(false)} />
+            <AdvancedModulesDashboard
+              initialTab={dashboardTab}
+              onClose={() => setShowModules(false)}
+            />
           )}
         </>
       )}
@@ -88,10 +134,12 @@ function NexusWorkspace() {
 
 export default function App() {
   return (
-    <P2PAudioFMProvider>
-      <ModularPackingProvider>
-        <NexusWorkspace />
-      </ModularPackingProvider>
-    </P2PAudioFMProvider>
+    <AppErrorBoundary>
+      <P2PAudioFMProvider>
+        <ModularPackingProvider>
+          <NexusWorkspace />
+        </ModularPackingProvider>
+      </P2PAudioFMProvider>
+    </AppErrorBoundary>
   );
 }

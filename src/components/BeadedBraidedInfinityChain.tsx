@@ -19,6 +19,7 @@ const SEGMENTS = 360;
 const TETHER_COUNT = 96;
 
 const SIERPINSKI_VERT = `
+  precision highp float;
   varying vec3 vLocalPos;
   varying vec3 vNormalDir;
   void main() {
@@ -30,6 +31,7 @@ const SIERPINSKI_VERT = `
 
 // High-performance pure GPU Sierpinski Gasket tessellation shader on equator hemispheres
 const SIERPINSKI_FRAG = `
+  precision highp float;
   uniform float uTime;
   uniform float uAudioRms;
   uniform float uActivation;

@@ -57,7 +57,11 @@ const SPIRAL_MODES: Array<{ id: SpiralCurveMode; label: string }> = [
   { id: 'golden-log', label: 'Golden Log' },
 ];
 
-export function AxsSymplecticSandboxHUD() {
+interface AxsSymplecticSandboxHUDProps {
+  onOpenDashboardTab?: (tab: 'anomaly' | 'sync' | 'google' | 'twin' | 'pow') => void;
+}
+
+export function AxsSymplecticSandboxHUD({ onOpenDashboardTab }: AxsSymplecticSandboxHUDProps) {
   const [bridge, setBridge] = useState<GoldenSpacetimeBridgeState>(() =>
     goldenSpacetimeBridgeBus.getState()
   );
@@ -228,6 +232,45 @@ export function AxsSymplecticSandboxHUD() {
             </strong>
           </span>
         </div>
+        {onOpenDashboardTab && (
+          <div className="flex items-center gap-1 pl-1 border-l border-white/10">
+            <button
+              type="button"
+              onClick={() => onOpenDashboardTab('anomaly')}
+              className="px-2 py-1 rounded-lg text-[10px] font-mono font-semibold bg-fuchsia-500/15 border border-fuchsia-400/40 text-fuchsia-200 hover:bg-fuchsia-500/25 cursor-pointer whitespace-nowrap"
+            >
+              MATRIX
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenDashboardTab('sync')}
+              className="px-2 py-1 rounded-lg text-[10px] font-mono font-semibold bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25 cursor-pointer whitespace-nowrap"
+            >
+              GATEWAY
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenDashboardTab('google')}
+              className="px-2 py-1 rounded-lg text-[10px] font-mono font-semibold bg-cyan-500/15 border border-cyan-400/45 text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
+            >
+              GOOGLE HUB
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenDashboardTab('twin')}
+              className="px-2 py-1 rounded-lg text-[10px] font-mono font-semibold bg-fuchsia-500/20 border border-fuchsia-400/50 text-fuchsia-200 hover:bg-fuchsia-500/30 cursor-pointer whitespace-nowrap"
+            >
+              TWIN
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenDashboardTab('pow')}
+              className="px-2 py-1 rounded-lg text-[10px] font-mono font-semibold bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/30 cursor-pointer whitespace-nowrap"
+            >
+              POW
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Bottom-Right Poincaré Surface-of-Section & Conservation Audit Console Drawer */}
