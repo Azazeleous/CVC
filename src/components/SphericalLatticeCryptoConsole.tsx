@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { sphericalLatticeStreamBus } from '../modules/SphericalLatticeStreamBus';
 
 interface LatticeCell {
   cellId: string;
@@ -52,6 +53,11 @@ export function SphericalLatticeCryptoConsole() {
       });
       const data = await res.json();
       if (data.success) {
+        sphericalLatticeStreamBus.triggerCryptoPulse(
+          'key',
+          data.merkleRoot || secretInput,
+          'Lattice Secret Key Encoded'
+        );
         await fetchState();
       }
     } catch (err) {
@@ -73,6 +79,11 @@ export function SphericalLatticeCryptoConsole() {
       if (data.success) {
         setSolveResult(data);
         setMerkleRoot(data.merkleRoot);
+        sphericalLatticeStreamBus.triggerCryptoPulse(
+          'lattice-solve',
+          data.merkleRoot || targetPrefix,
+          `Lattice Solved (${data.matchedCellId || 'root'})`
+        );
         await fetchState();
       }
     } catch (err) {

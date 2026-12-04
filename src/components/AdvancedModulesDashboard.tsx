@@ -15,8 +15,10 @@ import { GoogleIntegrationsHub } from './GoogleIntegrationsHub';
 import { AutonomousDigitalTwinDashboard } from './AutonomousDigitalTwinDashboard';
 import { ProofOfWorkMiningConsole } from './ProofOfWorkMiningConsole';
 import { SphericalLatticeCryptoConsole } from './SphericalLatticeCryptoConsole';
+import { AiSeedStudioDashboard } from './AiSeedStudioDashboard';
 
 export type DashboardTabId =
+  | 'ai-seed'
   | 'telecom'
   | 'anomaly'
   | 'sync'
@@ -83,6 +85,17 @@ export function AdvancedModulesDashboard({ onClose, initialTab = 'anomaly' }: Ad
 
         {/* Tab Navigation */}
         <div className="flex flex-wrap border-b border-white/10 bg-black/40">
+          <button
+            type="button"
+            onClick={() => setActiveTab('ai-seed')}
+            className={`flex-1 min-w-[100px] flex items-center justify-center gap-1.5 py-3 font-mono text-[11px] font-semibold transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
+              activeTab === 'ai-seed'
+                ? 'border-cyan-400 text-cyan-200 bg-cyan-500/15'
+                : 'border-transparent text-white/50 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" /> AI SEED
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab('anomaly')}
@@ -252,7 +265,9 @@ export function AdvancedModulesDashboard({ onClose, initialTab = 'anomaly' }: Ad
 
         {/* Tab Contents */}
         <div className="p-6 overflow-y-auto space-y-6 flex-1 scrollbar-thin scrollbar-thumb-white/20">
-          {activeTab === 'anomaly' ? (
+          {activeTab === 'ai-seed' ? (
+            <AiSeedStudioDashboard />
+          ) : activeTab === 'anomaly' ? (
             <AlgebraicMatrixAnomalyDashboard onOpenGoogleHub={() => setActiveTab('google')} />
           ) : activeTab === 'sync' ? (
             <SecureGatewaySyncPanel />

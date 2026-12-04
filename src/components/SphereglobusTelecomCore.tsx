@@ -4,8 +4,9 @@ import * as THREE from 'three';
 import { useP2PAudioFM } from '../hooks/useP2PAudioFM';
 import { SPHERE_RADIUS } from '../modules/QuantumDecryptionSyncEngine';
 import { torsionLorenzEngine } from '../modules/TorsionLorenzEngine';
+import { SphericalLatticeInteriorMesh } from './SphericalLatticeInteriorMesh';
 
-export function SphereglobusTelecomCore() {
+export function SphereglobusTelecomCore({ phaseOffset = 0 }: { phaseOffset?: number } = {}) {
   const { engine } = useP2PAudioFM();
   const globeGroupRef = useRef<THREE.Group>(null);
   const equatorRingRef = useRef<THREE.Mesh>(null);
@@ -68,6 +69,9 @@ export function SphereglobusTelecomCore() {
       <lineSegments geometry={wireMat}>
         <lineBasicMaterial color={0x00ffcc} transparent={true} opacity={0.32} />
       </lineSegments>
+
+      {/* Dynamic Internal Cryptographic Lattice (Squares & Triangles driven by active hash stream) */}
+      <SphericalLatticeInteriorMesh radius={radius} opacityScale={0.72} phaseOffset={phaseOffset} />
 
       {/* Pulsating Equatorial Beacon Line */}
       <mesh ref={equatorRingRef} rotation={[Math.PI / 2, 0, 0]}>

@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { sphericalLatticeStreamBus } from '../modules/SphericalLatticeStreamBus';
 
 interface TwinNodeRecord {
   id: string;
@@ -84,6 +85,11 @@ export function AutonomousDigitalTwinDashboard() {
       const json = await res.json();
       if (res.ok && json.success) {
         setIntervalReport(json.intervalReport);
+        sphericalLatticeStreamBus.triggerCryptoPulse(
+          'packet',
+          json.minedBlock?.hash || json.intervalReport?.merkleRoot || '',
+          `Twin Epoch #${json.intervalReport?.epoch ?? ''} Merkle Anchored`
+        );
         await fetchTwinState();
         await fetchDatasets();
       }

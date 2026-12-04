@@ -83,7 +83,7 @@ function NexusWorkspace() {
   return (
     <div className="relative w-screen h-screen bg-black overflow-hidden">
       {/* Centralized 100% Visual Background Container */}
-      <NexusCanvas />
+      <NexusCanvas onOpenSeedStudio={() => openModulesOnTab('ai-seed')} />
       <TerminalVisualStage />
 
       {/* Side Pop-Out Pocket Doors & Staggered Peek-Click Tabs */}

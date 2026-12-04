@@ -7,6 +7,7 @@
  */
 
 import { gf256Div, gf256Inv, gf256Mul, gf256Pow } from './AlgebraicMatrixAnomalyEngine';
+import { sphericalLatticeStreamBus } from './SphericalLatticeStreamBus';
 
 export type CloudTargetId =
   | 'gcp-us-east5'
@@ -442,6 +443,12 @@ export class SecureSyncManager {
     const hmacHex = Array.from(new Uint8Array(macBuf))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
+
+    sphericalLatticeStreamBus.triggerCryptoPulse(
+      'packet',
+      hmacHex,
+      `AES-GCM + RS(255,223) Packet -> ${cloudTarget}`
+    );
 
     return {
       id: `pkt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,

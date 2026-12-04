@@ -9,6 +9,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { PoWBlock, PoWHashScheme } from '../modules/ProofOfWorkMiningEngine';
+import { sphericalLatticeStreamBus } from '../modules/SphericalLatticeStreamBus';
 
 export function ProofOfWorkMiningConsole() {
   const [status, setStatus] = useState<any>(null);
@@ -48,6 +49,11 @@ export function ProofOfWorkMiningConsole() {
       const json = await res.json();
       if (res.ok && json.success) {
         setLastBlock(json.block);
+        sphericalLatticeStreamBus.triggerCryptoPulse(
+          'block',
+          json.block?.hash || '',
+          `PoW Block #${json.block?.index ?? ''} (${activeScheme})`
+        );
         await fetchPowStatus();
       }
     } catch (err) {

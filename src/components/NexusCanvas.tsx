@@ -23,7 +23,10 @@ import { PearlOasisOriginCore } from './PearlOasisOriginCore';
 import { GoldenSpacetimeBridge } from './GoldenSpacetimeBridge';
 import { SpatialTotientAtlas3D } from './SpatialTotientAtlas3D';
 import { AffineTorusWebGLProjection } from './AffineTorusWebGLProjection';
+import { SpatialRenderObjectArray } from './SpatialRenderObjectArray';
 import { quantumHashMonitorBus } from '../modules/QuantumHashMonitorBus';
+import { sphericalLatticeStreamBus } from '../modules/SphericalLatticeStreamBus';
+import { spatialProjectionBus, type CameraViewMode } from '../modules/SpatialProjectionBus';
 import { terminalVisualBus } from '../modules/TerminalVisualBus';
 import {
   WEATHER_PRESETS,
@@ -61,6 +64,64 @@ function SceneEnvironmentSetup() {
       pmrem.dispose();
     };
   }, [gl, scene]);
+
+  return null;
+}
+
+function SpatialProjectionCameraRig() {
+  const { camera } = useThree();
+  const animRef = useRef<{
+    active: boolean;
+    targetPos: THREE.Vector3;
+    lookAt: THREE.Vector3;
+    remainingSec: number;
+  }>({
+    active: false,
+    targetPos: new THREE.Vector3(0, 1.2, 12.8),
+    lookAt: new THREE.Vector3(0, 0.2, 0),
+    remainingSec: 0,
+  });
+
+  useEffect(() => {
+    let lastNonce = spatialProjectionBus.getState().cameraRequestNonce;
+    return spatialProjectionBus.subscribe(() => {
+      const s = spatialProjectionBus.getState();
+      if (s.cameraRequestNonce === lastNonce) return;
+      lastNonce = s.cameraRequestNonce;
+
+      if (s.focusPosition) {
+        const fx = s.focusPosition[0];
+        const fy = s.focusPosition[1];
+        const fz = s.focusPosition[2];
+        animRef.current.targetPos.set(fx * 0.32, fy * 0.35 + 0.5, fz * 0.32);
+        animRef.current.lookAt.set(fx, fy, fz);
+      } else if (s.cameraViewMode === 'first-person-gimbal') {
+        animRef.current.targetPos.set(0, 0.45, 0.35);
+        animRef.current.lookAt.set(0, 0.45, -8);
+      } else if (s.cameraViewMode === 'third-person-gimbal') {
+        animRef.current.targetPos.set(0, 3.6, 15.2);
+        animRef.current.lookAt.set(0, 0.4, 0);
+      } else {
+        animRef.current.targetPos.set(0, 1.2, 12.8);
+        animRef.current.lookAt.set(0, 0.2, 0);
+      }
+      animRef.current.active = true;
+      animRef.current.remainingSec = 1.1;
+    });
+  }, []);
+
+  useFrame((_, delta) => {
+    const anim = animRef.current;
+    if (!anim.active) return;
+    const dt = Math.min(0.08, delta);
+    const alpha = 1 - Math.exp(-5.0 * dt);
+    camera.position.lerp(anim.targetPos, alpha);
+    camera.lookAt(anim.lookAt);
+    anim.remainingSec -= dt;
+    if (anim.remainingSec <= 0 || camera.position.distanceTo(anim.targetPos) < 0.04) {
+      anim.active = false;
+    }
+  });
 
   return null;
 }
@@ -234,6 +295,7 @@ function CoaxialFmSpiralField({
       };
       if (isPrimaryQuadrant) {
         engine.updateMiningModulation(latestMiningRef.current.hash, latestMiningRef.current.id);
+        sphericalLatticeStreamBus.updateHashStream(latestMiningRef.current.hash);
       }
     }
   }, [dataPoints, engine, isPrimaryQuadrant]);
@@ -419,7 +481,7 @@ function CoaxialFmSpiralField({
       />
       <QuantumHashMonitor isPrimaryQuadrant={isPrimaryQuadrant} />
       <TorsionTensorFieldPlot />
-      <SphereglobusTelecomCore />
+      <SphereglobusTelecomCore phaseOffset={phaseOffset} />
       <D3CollisionHeatmapMesh />
       <QuadrantSunMoonOrbital quadrantId={quadrantId} phaseOffset={phaseOffset} />
       <RippleRings />
@@ -634,9 +696,11 @@ function WeatherPresetControl() {
 function SpatialViewportControls({
   sierpinski4DEnabled,
   onToggleSierpinski,
+  onOpenSeedStudio,
 }: {
   sierpinski4DEnabled: boolean;
   onToggleSierpinski: () => void;
+  onOpenSeedStudio?: () => void;
 }) {
   const {
     otaecoSonarEnabled,
@@ -654,15 +718,34 @@ function SpatialViewportControls({
   const [qhmExpScale, setQhmExpScale] = useState(
     () => quantumHashMonitorBus.getState().dbMetrics.exponentialFactor
   );
+  const [latticeSnap, setLatticeSnap] = useState(() => sphericalLatticeStreamBus.getSnapshot());
+  const [projSnap, setProjSnap] = useState(() => spatialProjectionBus.getState());
 
   useEffect(() => {
     void quantumHashMonitorBus.ensureStarted();
-    return quantumHashMonitorBus.subscribe(() => {
+    const unsubQhm = quantumHashMonitorBus.subscribe(() => {
       const s = quantumHashMonitorBus.getState();
       setQhmEnabled(s.monitorEnabled);
       setQhmExpScale(s.dbMetrics.exponentialFactor);
     });
+    const unsubLattice = sphericalLatticeStreamBus.subscribe(() => {
+      setLatticeSnap(sphericalLatticeStreamBus.getSnapshot());
+    });
+    const unsubProj = spatialProjectionBus.subscribe(() => {
+      setProjSnap(spatialProjectionBus.getState());
+    });
+    return () => {
+      unsubQhm();
+      unsubLattice();
+      unsubProj();
+    };
   }, []);
+
+  const cycleCameraView = () => {
+    const order: CameraViewMode[] = ['default-stage', 'first-person-gimbal', 'third-person-gimbal'];
+    const next = order[(order.indexOf(projSnap.cameraViewMode) + 1) % order.length];
+    spatialProjectionBus.setCameraViewMode(next);
+  };
 
   return (
     <div
@@ -728,17 +811,103 @@ function SpatialViewportControls({
         <span aria-hidden="true" className="text-slate-500">·</span>
         <span className="font-mono text-emerald-300">{qhmExpScale.toFixed(2)}x DB</span>
       </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          touchMidPanel('center-spatial-hud');
+          const rndHex = Array.from({ length: 16 }, () =>
+            Math.floor(Math.random() * 256)
+              .toString(16)
+              .padStart(2, '0')
+          )
+            .join('')
+            .toUpperCase();
+          sphericalLatticeStreamBus.triggerCryptoPulse(
+            latticeSnap.packetSequence % 2 === 0 ? 'key' : 'packet',
+            rndHex,
+            `Interactive ${latticeSnap.packetSequence % 2 === 0 ? 'Key' : 'Packet'} #${latticeSnap.packetSequence + 1}`
+          );
+        }}
+        title="Process cryptographic key/packet to trigger spherical square/triangle lattice transition & pulse"
+        className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border border-cyan-400/45 text-cyan-100 hover:border-amber-400/60 hover:text-amber-100 transition-colors bg-black/75 cursor-pointer tabular-nums"
+      >
+        <span>Lattice Pulse</span>
+        <span aria-hidden="true" className="text-slate-500">·</span>
+        <span className="font-mono text-cyan-300">■ {latticeSnap.squareCellCount}</span>
+        <span className="font-mono text-violet-300">▲ {latticeSnap.triangleCellCount}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          touchMidPanel('center-spatial-hud');
+          spatialProjectionBus.toggleHideCentralGeometry();
+        }}
+        aria-pressed={projSnap.hideCentralGeometry}
+        title="Hide central meshes while computations continue in the background to turn the entire viewport into a 360° projection skybox"
+        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border transition-colors bg-black/75 cursor-pointer ${
+          projSnap.hideCentralGeometry
+            ? 'border-amber-400/60 text-amber-200 shadow-[0_0_20px_rgba(245,158,11,0.25)]'
+            : 'border-white/15 text-slate-200 hover:border-cyan-400/50 hover:text-white'
+        }`}
+      >
+        <span>{projSnap.hideCentralGeometry ? 'Show Core Geometry' : 'Hide Core (360° Skybox)'}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          touchMidPanel('center-spatial-hud');
+          cycleCameraView();
+        }}
+        title="Switch Omni-Gimbal perspective between Default Stage, First-Person POV, and Third-Person Stage"
+        className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border border-white/15 text-slate-200 hover:border-cyan-400/50 hover:text-cyan-200 transition-colors bg-black/75 cursor-pointer"
+      >
+        <span>
+          {projSnap.cameraViewMode === 'first-person-gimbal'
+            ? 'POV: 1st-Person Gimbal'
+            : projSnap.cameraViewMode === 'third-person-gimbal'
+              ? 'POV: 3rd-Person Stage'
+              : 'POV: Default Stage'}
+        </span>
+      </button>
+
+      {onOpenSeedStudio && (
+        <button
+          type="button"
+          onClick={() => {
+            touchMidPanel('center-spatial-hud');
+            onOpenSeedStudio();
+          }}
+          className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border border-cyan-400/55 text-cyan-200 hover:bg-cyan-500/20 transition-colors bg-black/80 cursor-pointer tabular-nums"
+        >
+          <span>AI Seed Studio</span>
+          {projSnap.renderObjects.length > 0 && (
+            <>
+              <span aria-hidden="true" className="text-slate-500">·</span>
+              <span className="font-mono text-amber-300">{projSnap.renderObjects.length} Nodes</span>
+            </>
+          )}
+        </button>
+      )}
     </div>
   );
 }
 
-export function NexusCanvas() {
+export function NexusCanvas({ onOpenSeedStudio }: { onOpenSeedStudio?: () => void }) {
   const { activateAudio } = useP2PAudioFM();
   const [sierpinski4DEnabled, setSierpinski4DEnabled] = useState(false);
+  const [hideCentralGeometry, setHideCentralGeometry] = useState(
+    () => spatialProjectionBus.getState().hideCentralGeometry
+  );
 
   useEffect(() => {
     terminalVisualBus.registerSystemHooks({
       setSierpinskiEnabled: setSierpinski4DEnabled,
+    });
+    return spatialProjectionBus.subscribe(() => {
+      setHideCentralGeometry(spatialProjectionBus.getState().hideCentralGeometry);
     });
   }, []);
 
@@ -757,61 +926,67 @@ export function NexusCanvas() {
         }}
       >
         <SceneEnvironmentSetup />
+        <SpatialProjectionCameraRig />
         <FlyControls />
 
-        {/* Unchanged Surrounding Environment + Far-Reaches Ocean, Oasis Atoll & Dynamic Weather */}
+        {/* Unconditional 360° Skybox Dome, Spatial RenderObject Array & Acoustic FFT */}
         <OtaecosonarAnalyzer />
         <SentimentBackgroundRenderer />
-        <SpaceSeaFloorEngrams />
-        <SurroundingOceanWeatherEnvironment />
-        <StratosphereSatcomDebrisSystem />
+        <SpatialRenderObjectArray />
 
-        {/* Center Origin [0,0,0]: The Pearl of The Oasis anchored to the Sierpinski origin core in ZWJ same-width space */}
-        <PearlOasisOriginCore sierpinski4DEnabled={sierpinski4DEnabled} />
+        {/* Central Volumetric Scene (non-destructive `hidden` toggle masks visual meshes while physics & mining continue computing) */}
+        <group name="central-environment-core" visible={!hideCentralGeometry}>
+          <SpaceSeaFloorEngrams />
+          <SurroundingOceanWeatherEnvironment />
+          <StratosphereSatcomDebrisSystem />
 
-        {/* Spherical-Curvature 3D Radial-Rotational Hamiltonian Spiral & F_5520 Log-Pile Bridge */}
-        <GoldenSpacetimeBridge />
+          {/* Center Origin [0,0,0]: The Pearl of The Oasis anchored to the Sierpinski origin core in ZWJ same-width space */}
+          <PearlOasisOriginCore sierpinski4DEnabled={sierpinski4DEnabled} />
 
-        {/* In-Scene D3 Prism Totient Plots, Searchable Inner-Sphere Lat/Lon Index & Base-Floor Fractal Torus Atomic Sundial */}
-        <SpatialTotientAtlas3D />
+          {/* Spherical-Curvature 3D Radial-Rotational Hamiltonian Spiral & F_5520 Log-Pile Bridge */}
+          <GoldenSpacetimeBridge />
 
-        {/* Generalized 3D Affine-Torus Epitrochoid Basis Vector Projection & Exact Poincare Ellipse */}
-        <AffineTorusWebGLProjection />
+          {/* In-Scene D3 Prism Totient Plots, Searchable Inner-Sphere Lat/Lon Index & Base-Floor Fractal Torus Atomic Sundial */}
+          <SpatialTotientAtlas3D />
 
-        {/* Mirrored Oblong Circular Spherical Trajectory Guides around the Globe Structure */}
-        <MirroredOblongOrbitTracks />
+          {/* Generalized 3D Affine-Torus Epitrochoid Basis Vector Projection & Exact Poincare Ellipse */}
+          <AffineTorusWebGLProjection />
 
-        {/* Paired Inverse Twins: A<->D (D frozen) & B<->C (B frozen); A & C traverse mirrored oblong spherical paths */}
-        <OrbitingQuadrant
-          quadId="A"
-          baseAngle={0}
-          motionMode="oblong-primary"
-          isPrimary={true}
-          sierpinski4DEnabled={sierpinski4DEnabled}
-        />
-        <OrbitingQuadrant
-          quadId="B"
-          baseAngle={0}
-          motionMode="frozen"
-          frozenPosition={[-5.6, 0, 0]}
-          isPrimary={false}
-          sierpinski4DEnabled={sierpinski4DEnabled}
-        />
-        <OrbitingQuadrant
-          quadId="C"
-          baseAngle={0}
-          motionMode="oblong-mirrored"
-          isPrimary={false}
-          sierpinski4DEnabled={sierpinski4DEnabled}
-        />
-        <OrbitingQuadrant
-          quadId="D"
-          baseAngle={Math.PI}
-          motionMode="frozen"
-          frozenPosition={[5.6, 0, 0]}
-          isPrimary={false}
-          sierpinski4DEnabled={sierpinski4DEnabled}
-        />
+          {/* Mirrored Oblong Circular Spherical Trajectory Guides around the Globe Structure */}
+          <MirroredOblongOrbitTracks />
+
+          {/* Paired Inverse Twins: A<->D (D frozen) & B<->C (B frozen); A & C traverse mirrored oblong spherical paths */}
+          <OrbitingQuadrant
+            quadId="A"
+            baseAngle={0}
+            motionMode="oblong-primary"
+            isPrimary={true}
+            sierpinski4DEnabled={sierpinski4DEnabled}
+          />
+          <OrbitingQuadrant
+            quadId="B"
+            baseAngle={0}
+            motionMode="frozen"
+            frozenPosition={[-5.6, 0, 0]}
+            isPrimary={false}
+            sierpinski4DEnabled={sierpinski4DEnabled}
+          />
+          <OrbitingQuadrant
+            quadId="C"
+            baseAngle={0}
+            motionMode="oblong-mirrored"
+            isPrimary={false}
+            sierpinski4DEnabled={sierpinski4DEnabled}
+          />
+          <OrbitingQuadrant
+            quadId="D"
+            baseAngle={Math.PI}
+            motionMode="frozen"
+            frozenPosition={[5.6, 0, 0]}
+            isPrimary={false}
+            sierpinski4DEnabled={sierpinski4DEnabled}
+          />
+        </group>
       </Canvas>
 
       {/* Top-Right Double-Click Weather Environment Preset Control (Locked by default to Night Ocean Storms) */}
@@ -821,6 +996,7 @@ export function NexusCanvas() {
       <SpatialViewportControls
         sierpinski4DEnabled={sierpinski4DEnabled}
         onToggleSierpinski={() => setSierpinski4DEnabled((prev) => !prev)}
+        onOpenSeedStudio={onOpenSeedStudio}
       />
     </div>
   );

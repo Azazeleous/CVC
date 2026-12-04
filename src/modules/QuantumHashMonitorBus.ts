@@ -11,6 +11,7 @@ import {
 import { torsionLorenzEngine } from './TorsionLorenzEngine';
 import { goldenSpacetimeBridgeBus } from './GoldenSpacetimeBridgeEngine';
 import { orbitalTwinLearningEngine } from './OrbitalTwinLearningEngine';
+import { sphericalLatticeStreamBus } from './SphericalLatticeStreamBus';
 
 export interface TrueMiningBatchEvent {
   workerId: number;
@@ -236,6 +237,7 @@ class QuantumHashMonitorBus {
     };
     this.recomputeMathKernels();
     this.pushConfigToWorkers();
+    sphericalLatticeStreamBus.triggerCryptoPulse('key', rec.primeStr.slice(0, 32), '39-Digit Prime Key Rotated');
     this.emit();
 
     try {
@@ -441,8 +443,14 @@ class QuantumHashMonitorBus {
     }
 
     this.pendingHashesDelta += enrichedBatch.hashesComputed;
+    sphericalLatticeStreamBus.updateHashStream(enrichedBatch.hash, enrichedBatch.correlationScore);
     if (enrichedBatch.blockFound) {
       this.pendingBlockFound = true;
+      sphericalLatticeStreamBus.triggerCryptoPulse(
+        'block',
+        enrichedBatch.hash,
+        `Block #${this.dbMetrics.verifiedBlocks + 1} (${enrichedBatch.hash.slice(0, 8)}..)`
+      );
       window.dispatchEvent(
         new CustomEvent('nexus-ripple', { detail: { type: 'prime', hash: enrichedBatch.hash } })
       );

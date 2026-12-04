@@ -86,9 +86,26 @@ function clampFrequency(freq: unknown): number {
 
 async function startServer() {
   const app = express();
+  app.use('/api/ai', express.json({ limit: '28mb' }));
   app.use(express.json({ limit: '6mb' }));
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws/p2p-fm' });
+  const wss = new WebSocketServer({ noServer: true });
+  const { createGeminiLiveWss } = await import('./src/server/GeminiLiveBridge');
+  const liveWss = createGeminiLiveWss();
+
+  server.on('upgrade', (request, socket, head) => {
+    const pathname = (request.url || '').split('?')[0];
+    if (pathname === '/ws/p2p-fm') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/ws/gemini-live') {
+      liveWss.handleUpgrade(request, socket, head, (ws) => {
+        liveWss.emit('connection', ws, request);
+      });
+    }
+    // Let Vite middleware handle other upgrades (e.g. HMR) without destroying socket
+  });
 
   const peers = new Map<string, PeerConnectionRecord>();
   const satcomChatLog: SatcomChatEntry[] = [];
@@ -2099,6 +2116,22 @@ Recent Points: ${JSON.stringify(Array.isArray(recentPoints) ? recentPoints.slice
     } catch (err) {
       res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+  const { registerAiSeedRoutes } = await import('./src/server/AiSeedRouter');
+  registerAiSeedRoutes(app, {
+    getPowStatus: () => powMiningEngine.getStatus(),
+    setPowDifficulty: (diff: number) => powMiningEngine.setDifficulty(diff),
+    getTwinSummary: () => ({
+      twinName: globalTwin.twinName,
+      epoch: globalTwin.epoch,
+      merkleRoot: globalTwin.tree.merkleRoot,
+    }),
+    getLatticeState: () => ({
+      latticeStateHash: sphericalLatticeEncoder.latticeStateHash,
+      merkleRoot: sphericalLatticeEncoder.merkleRoot,
+      cellsCount: sphericalLatticeEncoder.cells.length,
+    }),
   });
 
   app.get('/api/health', (_req, res) => {

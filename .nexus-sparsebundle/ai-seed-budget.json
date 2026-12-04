@@ -1,0 +1,15 @@
+{
+  "dateKey": "2026-12-04",
+  "callsByLane": {
+    "decisions": 0,
+    "embeddings": 0,
+    "hydrogenCore": 0,
+    "imageLite": 0,
+    "ttsAndTranscribe": 0,
+    "premiumGated": 0,
+    "antigravityMcp": 0
+  },
+  "cacheHitsSaved": 0,
+  "dailyBudgetCap": 250,
+  "recentSeeds": []
+}

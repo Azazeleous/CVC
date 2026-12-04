@@ -10,6 +10,7 @@ import {
   PEARL_SIX_ORB_OFFSETS,
   write4DRotationMatrix,
 } from '../modules/PearlOasisPackage';
+import { SphericalLatticeInteriorMesh } from './SphericalLatticeInteriorMesh';
 
 const HYPER_EDGE_VS = `
   precision highp float;
@@ -1135,6 +1136,11 @@ export function PearlOasisOriginCore({
     >
       {/* Main Origin Containment Sphere + Sierpinski Anchor Lattice locked to [0, 0, 0] */}
       <mesh geometry={resources.originSphereGeo} material={resources.originSphereMat} />
+      <SphericalLatticeInteriorMesh
+        radius={PEARL_PACKAGE_MANIFEST.originSphereRadius}
+        opacityScale={0.9}
+        phaseOffset={Math.PI * 0.25}
+      />
       <lineSegments
         ref={sierpinskiAnchorRef}
         geometry={resources.sierpinskiAnchorGeo}

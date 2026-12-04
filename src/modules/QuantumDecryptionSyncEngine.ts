@@ -1,5 +1,6 @@
 import { SOUND_BANK_963HZ } from '../audio/fmAudioEngine';
 import { audit_coprime_totient_digit_rollover } from './GoldenSpacetimeBridgeEngine';
+import { sphericalLatticeStreamBus } from './SphericalLatticeStreamBus';
 
 export const SPHERE_RADIUS = 4.4;
 export const NORTH_POLE_ANCHOR: readonly [number, number, number] = [0, SPHERE_RADIUS, 0];
@@ -214,6 +215,7 @@ class QuantumDecryptionSyncEngine {
       markedF5520Digits: reversal.markedDigits,
       updatedAt: Date.now(),
     };
+    sphericalLatticeStreamBus.updateKeyStream(reversal.keyHex);
     this.emit(false);
   }
 
@@ -321,6 +323,11 @@ class QuantumDecryptionSyncEngine {
         this.writePhase = 'synced';
         this.writeProgress = 100;
         this.lastSaveStatus = `Saved band #${saved.bandHex} (${saved.bandSha256.slice(0, 10)})`;
+        sphericalLatticeStreamBus.triggerCryptoPulse(
+          'packet',
+          saved.bandSha256,
+          `Sparsebundle Band #${saved.bandHex}`
+        );
         this.emit(true);
         return saved;
       }

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { useP2PAudioFM } from '../hooks/useP2PAudioFM';
 import { terminalVisualBus, type SentimentVisualState } from '../modules/TerminalVisualBus';
 import { WEATHER_PRESETS, weatherEnvironmentBus } from '../modules/WeatherEnvironmentBus';
+import { spatialProjectionBus } from '../modules/SpatialProjectionBus';
 
 const SENTIMENT_BG_VERT = `
   precision highp float;
@@ -24,6 +25,9 @@ const SENTIMENT_BG_FRAG = `
   uniform float uArousal;
   uniform float uTurbulence;
   uniform float uAudioRms;
+  uniform float uHasMedia;
+  uniform float uMediaBlend;
+  uniform sampler2D uMediaMap;
   uniform vec3 uPrimaryColor;
   uniform vec3 uSecondaryColor;
   uniform vec3 uAccentColor;
@@ -75,9 +79,18 @@ const SENTIMENT_BG_FRAG = `
     float rim = pow(1.0 - abs(dir.y), 2.2);
     vec3 accent = uAccentColor * (0.16 + band * (0.18 + uArousal * 0.25 + uAudioRms * 0.55)) * rim;
 
-    // Keep deep center luminance controlled so 3D geometry & DOM text stay crisp
-    vec3 finalCol = (baseCol * 0.52) + accent;
-    gl_FragColor = vec4(finalCol, 1.0);
+    vec3 proceduralCol = (baseCol * 0.52) + accent;
+
+    if (uHasMedia > 0.5) {
+      vec2 eqUv = vec2(theta / 6.2831853 + 0.5, phi / 3.14159265 + 0.5);
+      // Subtle slow azimuth drift + FFT warp for living 360 hologram atmosphere
+      eqUv.x = fract(eqUv.x + uTime * 0.004);
+      vec3 mediaCol = texture2D(uMediaMap, eqUv).rgb;
+      mediaCol *= 0.72 + uAudioRms * 0.35;
+      proceduralCol = mix(proceduralCol, mediaCol + accent * 0.35, clamp(uMediaBlend, 0.1, 1.0));
+    }
+
+    gl_FragColor = vec4(proceduralCol, 1.0);
   }
 `;
 
@@ -88,15 +101,24 @@ export function SentimentBackgroundRenderer() {
   const [sentiment, setSentiment] = useState<SentimentVisualState>(() =>
     terminalVisualBus.getSentiment()
   );
+  const [skyboxState, setSkyboxState] = useState(() => spatialProjectionBus.getState());
 
   const haloRef = useRef<THREE.Mesh>(null);
   const sentimentPhaseRef = useRef(0);
   const fogColorRef = useRef(new THREE.Color('#030916'));
+  const activeTexRef = useRef<THREE.Texture | null>(null);
 
   useEffect(() => {
-    return terminalVisualBus.subscribe(() => {
+    const unsubTerm = terminalVisualBus.subscribe(() => {
       setSentiment(terminalVisualBus.getSentiment());
     });
+    const unsubProj = spatialProjectionBus.subscribe(() => {
+      setSkyboxState(spatialProjectionBus.getState());
+    });
+    return () => {
+      unsubTerm();
+      unsubProj();
+    };
   }, []);
 
   const {
@@ -104,6 +126,7 @@ export function SentimentBackgroundRenderer() {
     domeMat,
     haloGeo,
     haloMat,
+    dummyTex,
     targetPrimary,
     targetSecondary,
     targetAccent,
@@ -119,7 +142,10 @@ export function SentimentBackgroundRenderer() {
     flashCol,
     eclipseCoronaCol,
   } = useMemo(() => {
-    const dGeo = new THREE.SphereGeometry(36, 48, 32);
+    const dTex = new THREE.DataTexture(new Uint8Array([4, 14, 30, 255]), 1, 1, THREE.RGBAFormat);
+    dTex.needsUpdate = true;
+
+    const dGeo = new THREE.SphereGeometry(36, 64, 40);
     const dMat = new THREE.ShaderMaterial({
       vertexShader: SENTIMENT_BG_VERT,
       fragmentShader: SENTIMENT_BG_FRAG,
@@ -129,6 +155,9 @@ export function SentimentBackgroundRenderer() {
         uArousal: { value: 0.32 },
         uTurbulence: { value: 0.35 },
         uAudioRms: { value: 0 },
+        uHasMedia: { value: 0 },
+        uMediaBlend: { value: 0.78 },
+        uMediaMap: { value: dTex },
         uPrimaryColor: { value: new THREE.Color('#041e2e') },
         uSecondaryColor: { value: new THREE.Color('#081026') },
         uAccentColor: { value: new THREE.Color('#22d3ee') },
@@ -151,6 +180,7 @@ export function SentimentBackgroundRenderer() {
       domeMat: dMat,
       haloGeo: hGeo,
       haloMat: hMat,
+      dummyTex: dTex,
       targetPrimary: new THREE.Color('#041e2e'),
       targetSecondary: new THREE.Color('#081026'),
       targetAccent: new THREE.Color('#22d3ee'),
@@ -168,21 +198,84 @@ export function SentimentBackgroundRenderer() {
     };
   }, []);
 
+  // Swap dynamic 360 image or video texture cleanly onto the skybox dome
+  useEffect(() => {
+    let cancelled = false;
+    if (activeTexRef.current) {
+      activeTexRef.current.dispose();
+      activeTexRef.current = null;
+    }
+
+    if (skyboxState.skyboxMode === 'image-360' && skyboxState.activeMediaUrl) {
+      const loader = new THREE.TextureLoader();
+      loader.load(
+        skyboxState.activeMediaUrl,
+        (tex) => {
+          if (cancelled) {
+            tex.dispose();
+            return;
+          }
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          activeTexRef.current = tex;
+          domeMat.uniforms.uMediaMap.value = tex;
+          domeMat.uniforms.uHasMedia.value = 1;
+        },
+        undefined,
+        () => {
+          if (!cancelled) {
+            domeMat.uniforms.uMediaMap.value = dummyTex;
+            domeMat.uniforms.uHasMedia.value = 0;
+          }
+        }
+      );
+    } else if (skyboxState.skyboxMode === 'video-360' && skyboxState.activeVideoElement) {
+      const vTex = new THREE.VideoTexture(skyboxState.activeVideoElement);
+      vTex.colorSpace = THREE.SRGBColorSpace;
+      vTex.wrapS = THREE.RepeatWrapping;
+      vTex.wrapT = THREE.ClampToEdgeWrapping;
+      activeTexRef.current = vTex;
+      domeMat.uniforms.uMediaMap.value = vTex;
+      domeMat.uniforms.uHasMedia.value = 1;
+    } else {
+      domeMat.uniforms.uMediaMap.value = dummyTex;
+      domeMat.uniforms.uHasMedia.value = 0;
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    skyboxState.skyboxMode,
+    skyboxState.activeMediaUrl,
+    skyboxState.activeVideoElement,
+    domeMat,
+    dummyTex,
+  ]);
+
   useEffect(() => {
     scene.fog = new THREE.FogExp2('#030916', 0.017);
     return () => {
       scene.fog = null;
+      if (activeTexRef.current) {
+        activeTexRef.current.dispose();
+        activeTexRef.current = null;
+      }
+      dummyTex.dispose();
       domeGeo.dispose();
       domeMat.dispose();
       haloGeo.dispose();
       haloMat.dispose();
     };
-  }, [scene, domeGeo, domeMat, haloGeo, haloMat]);
+  }, [scene, domeGeo, domeMat, haloGeo, haloMat, dummyTex]);
 
   useFrame((_, delta) => {
     const dt = Math.min(0.1, Math.max(0.004, delta));
     const fm = engine.sampleRealtimeMetrics();
     const w = weatherEnvironmentBus.getState();
+
+    domeMat.uniforms.uMediaBlend.value = skyboxState.skyboxBlend;
 
     // Weighted continuous environmental sky & fog colors across all 3 presets
     weatherSkyCol.setRGB(
@@ -257,9 +350,11 @@ export function SentimentBackgroundRenderer() {
     fogColorRef.current.lerp(targetFog, lerpRate);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(fogColorRef.current);
+      // Lower fog when full 360 image/video skybox is active so horizon remains crisp
+      const skyboxFogFactor = skyboxState.skyboxMode !== 'shader-ambient' ? 0.28 : 1.0;
       scene.fog.density = THREE.MathUtils.damp(
         scene.fog.density,
-        weatherFogDensity + (1 - sentiment.arousal) * 0.004,
+        (weatherFogDensity + (1 - sentiment.arousal) * 0.004) * skyboxFogFactor,
         3.2,
         dt
       );
@@ -285,7 +380,7 @@ export function SentimentBackgroundRenderer() {
 
   return (
     <group>
-      {/* Dynamic AI Sentiment Volumetric Background Shader Sphere */}
+      {/* Dynamic AI Sentiment & 360 Media Projection Skybox Sphere */}
       <mesh geometry={domeGeo} material={domeMat} renderOrder={-10} />
 
       {/* Equatorial Sentiment Movement Halo */}
