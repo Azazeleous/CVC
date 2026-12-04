@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>active-band-count</key>
+	<integer>1</integer>
+	<key>band-size</key>
+	<integer>8388608</integer>
+	<key>bundle-backingstore-version</key>
+	<integer>1</integer>
+	<key>compute-backend</key>
+	<string>PYTHON_SCALAR_CPU</string>
+	<key>diskimage-bundle-type</key>
+	<string>com.apple.diskimage.sparsebundle</string>
+	<key>hash-backends</key>
+	<array>
+		<string>fnv1a32</string>
+		<string>hmac-sha256</string>
+		<string>blake2b</string>
+	</array>
+	<key>merkle-blake2b-root</key>
+	<string>0f0b43f105db81a7bad83e00655ba7a0d7a117d56d7d0c8174ca60356955a38fda3eaeaf47cb362f224570c104189e277775d0d401474c91acbed8af76a93766</string>
+	<key>merkle-sha256-root</key>
+	<string>d842af6ccbc8d114ff73812d3e59712f8be02f7057c0a26dc868b9c6e277176f</string>
+	<key>merkle-tree-height</key>
+	<integer>0</integer>
+	<key>netb-anchor</key>
+	<string>388588..388608</string>
+	<key>reserved-partition-bytes</key>
+	<integer>388608</integer>
+	<key>size</key>
+	<integer>8388608</integer>
+	<key>ubix-entry-bytes</key>
+	<integer>162</integer>
+</dict>
+</plist>

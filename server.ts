@@ -2046,23 +2046,73 @@ Recent Points: ${JSON.stringify(Array.isArray(recentPoints) ? recentPoints.slice
     }
   });
 
+  const {
+    createHashReceipt,
+    recoverFromCandidates,
+    verifyFnvReversalKnownMessage,
+    runNativeCryptoSelfTest,
+  } = await import('./src/modules/UniversalHashRecoveryEngine');
+  const {
+    runPythonRecoveryPipeline,
+    getLatestBinaryAuditSummary,
+  } = await import('./src/server/HashRecoveryBridge');
+
   app.post('/api/pow/mine', async (req, res) => {
     try {
-      const { scheme, difficulty } = req.body || {};
-      if (scheme === 'totient-prime' || scheme === 'sha256' || scheme === 'algebraic-tensor') {
+      const { scheme, difficulty, burstCount, anchorBinary, autoVerify } = req.body || {};
+      if (
+        scheme === 'totient-prime' ||
+        scheme === 'sha256' ||
+        scheme === 'algebraic-tensor' ||
+        scheme === 'blake2b-merkle'
+      ) {
         powMiningEngine.setActiveScheme(scheme);
       }
       if (typeof difficulty === 'number' && Number.isFinite(difficulty)) {
         powMiningEngine.setDifficulty(difficulty);
       }
+
+      const safeBurst =
+        typeof burstCount === 'number' && Number.isFinite(burstCount)
+          ? Math.max(1, Math.min(8, Math.round(burstCount)))
+          : 1;
+
       const datasets = await publicDatasetsIngestor.fetchLivePublicDatasets();
-      const datasetSig = createHash('sha256').update(JSON.stringify(datasets)).digest('hex').substring(0, 16);
-      const block = powMiningEngine.mineBlock(globalTwin.tree.merkleRoot, datasetSig);
+      const datasetSig = createHash('sha256')
+        .update(JSON.stringify(datasets))
+        .digest('hex')
+        .substring(0, 16);
+
+      const minedBlocks =
+        safeBurst > 1
+          ? powMiningEngine.mineBurst(safeBurst, globalTwin.tree.merkleRoot, datasetSig)
+          : [powMiningEngine.mineBlock(globalTwin.tree.merkleRoot, datasetSig)];
+      const latestBlock = minedBlocks[minedBlocks.length - 1];
+
+      const shouldRunBinaryPipeline =
+        anchorBinary === true || (autoVerify !== false && safeBurst > 1);
+
+      let binaryAudit = null;
+      if (shouldRunBinaryPipeline) {
+        const packets = minedBlocks.map(
+          (blk) =>
+            `POW_BLK#${blk.blockIndex}|${blk.scheme}|${blk.hash}|FNV:${blk.tripleReceipts?.fnv1a32Hex || ''}|B2B:${blk.tripleReceipts?.blake2b256Hex?.slice(0, 16) || ''}`
+        );
+        binaryAudit = await runPythonRecoveryPipeline({
+          packets,
+          contextTokens: minedBlocks.map((b) => b.hash.slice(0, 12)),
+          digits: 128,
+          maxBands: 1,
+          edgeSamples: 8,
+        });
+      }
 
       res.json({
         success: true,
-        block,
+        block: latestBlock,
+        blocks: minedBlocks,
         powStatus: powMiningEngine.getStatus(),
+        binaryAudit,
       });
     } catch (err) {
       res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
@@ -2071,11 +2121,128 @@ Recent Points: ${JSON.stringify(Array.isArray(recentPoints) ? recentPoints.slice
 
   app.get('/api/pow/status', async (_req, res) => {
     try {
+      const binaryAuditSummary = await getLatestBinaryAuditSummary();
       res.json({
         success: true,
         status: powMiningEngine.getStatus(),
         chain: powMiningEngine.getChain(),
+        binaryAuditSummary,
       });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/recovery/selftest', async (_req, res) => {
+    try {
+      const nativeTest = runNativeCryptoSelfTest();
+      const binaryAuditSummary = await getLatestBinaryAuditSummary();
+      res.json({
+        success: true,
+        nativeTest,
+        binaryAuditSummary,
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/recovery/hash', (req, res) => {
+    try {
+      const { message, algorithm } = req.body || {};
+      if (typeof message !== 'string') {
+        res.status(400).json({ success: false, error: 'message string is required.' });
+        return;
+      }
+      const algo =
+        algorithm === 'hmac-sha256' || algorithm === 'blake2b' ? algorithm : 'fnv1a32';
+      const msgBuf = Buffer.from(message.slice(0, 32768), 'utf8');
+      const receipt = createHashReceipt(msgBuf, algo);
+      const fnvReversal =
+        algo === 'fnv1a32' ? verifyFnvReversalKnownMessage(receipt.digestHex, msgBuf) : null;
+
+      res.json({
+        success: true,
+        receipt,
+        fnvReversal,
+      });
+    } catch (err) {
+      res.status(400).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/recovery/fnv-reverse', (req, res) => {
+    try {
+      const { finalDigestHex, knownMessage } = req.body || {};
+      if (typeof finalDigestHex !== 'string' || typeof knownMessage !== 'string') {
+        res.status(400).json({
+          success: false,
+          error: 'finalDigestHex (8 hex chars) and knownMessage string are required.',
+        });
+        return;
+      }
+      const reversal = verifyFnvReversalKnownMessage(
+        finalDigestHex,
+        Buffer.from(knownMessage.slice(0, 32768), 'utf8')
+      );
+      res.json({ success: true, reversal });
+    } catch (err) {
+      res.status(400).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/recovery/recover', (req, res) => {
+    try {
+      const { algorithm, targetDigestHex, candidates } = req.body || {};
+      if (typeof targetDigestHex !== 'string' || !Array.isArray(candidates)) {
+        res.status(400).json({
+          success: false,
+          error: 'targetDigestHex and candidates array are required.',
+        });
+        return;
+      }
+      const algo =
+        algorithm === 'hmac-sha256' || algorithm === 'blake2b' ? algorithm : 'fnv1a32';
+      const bounded = candidates
+        .slice(0, 5000)
+        .map((c) => Buffer.from(String(c ?? '').slice(0, 8192), 'utf8'));
+      const recovery = recoverFromCandidates(algo, targetDigestHex, bounded);
+      res.json({ success: true, recovery });
+    } catch (err) {
+      res.status(400).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/recovery/pipeline', async (req, res) => {
+    try {
+      const { packets, contextTokens, digits, maxBands, edgeSamples, auditOnly } = req.body || {};
+      const chain = powMiningEngine.getChain();
+      const defaultPackets = chain
+        .slice(-4)
+        .map(
+          (blk) =>
+            `POW_BLK#${blk.blockIndex}|${blk.scheme}|${blk.hash}|FNV:${blk.tripleReceipts?.fnv1a32Hex || ''}`
+        );
+
+      const report = await runPythonRecoveryPipeline({
+        packets: Array.isArray(packets) && packets.length > 0 ? packets : defaultPackets,
+        contextTokens: Array.isArray(contextTokens) ? contextTokens : undefined,
+        digits: typeof digits === 'number' ? digits : 128,
+        maxBands: typeof maxBands === 'number' ? maxBands : 1,
+        edgeSamples: typeof edgeSamples === 'number' ? edgeSamples : 8,
+        auditOnly: auditOnly === true,
+      });
+      const summary = await getLatestBinaryAuditSummary();
+      res.json({ success: true, report, summary });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/sparsebundle/binary-audit', async (_req, res) => {
+    try {
+      const summary = await getLatestBinaryAuditSummary();
+      res.json({ success: true, summary });
     } catch (err) {
       res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
     }

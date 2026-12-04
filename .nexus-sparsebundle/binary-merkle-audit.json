@@ -1,0 +1,47 @@
+{
+  "pipeline_status": "ALL_STAGES_VERIFIED",
+  "compute_backend": "PYTHON_SCALAR_CPU",
+  "elapsed_seconds": 0.4566,
+  "timestamp_utc": "2026-12-04T19:35:53.896328+00:00",
+  "stages": [
+    {
+      "stage": 1,
+      "name": "CRYPTO_BLAKE2B_AND_GPU_PARITY_SELF_TEST",
+      "status": "PASSED",
+      "compute_backend": "PYTHON_SCALAR_CPU"
+    },
+    {
+      "stage": "2+3",
+      "name": "UNBOUNDED_GPU_SORT_AND_MERKLE_COMMIT",
+      "status": "PASSED",
+      "digit_ceiling": 128,
+      "allocated_8mb_bands": 1,
+      "proven_sort_tiers": 129,
+      "netb_and_merkle": {
+        "ingested_packets": 2,
+        "final_band": "0",
+        "tail_used_bytes": 398,
+        "anchor": "NETB@388588..388608",
+        "merkle_sha256_root": "d842af6ccbc8d114ff73812d3e59712f8be02f7057c0a26dc868b9c6e277176f",
+        "merkle_blake2b_root": "0f0b43f105db81a7bad83e00655ba7a0d7a117d56d7d0c8174ca60356955a38fda3eaeaf47cb362f224570c104189e277775d0d401474c91acbed8af76a93766"
+      },
+      "kernel_or_sink_stream": null
+    },
+    {
+      "stage": 4,
+      "name": "PARALLEL_WORKER_MERKLE_AND_BLAKE2B_AUDIT",
+      "status": "PASSED",
+      "worker_mode": "ThreadPoolExecutor",
+      "merkle_dual_root_verified": true,
+      "verified_ubix_entries": 258,
+      "verified_netb_frames": 2,
+      "recovered_netb_status": "UNIQUE_CANDIDATE",
+      "recovered_netb_bytes": "POW_BLK#1|blake2b-merkle|007297217032381c38de8b3f512050a39f80b2212f46c4b3998c5710cbb71efa|FNV:a257fd24|B2B:e5eed16a523ee107"
+    }
+  ],
+  "anchoredPackets": [
+    "POW_BLK#1|blake2b-merkle|007297217032381c38de8b3f512050a39f80b2212f46c4b3998c5710cbb71efa|FNV:a257fd24|B2B:e5eed16a523ee107",
+    "POW_BLK#2|blake2b-merkle|00e2008815ab12b492ae1343213c4c095a4098887ed4d902b56fa1b7b017c429|FNV:cf4f8997|B2B:01d7dfa672193682"
+  ],
+  "bundlePath": ".nexus-sparsebundle/binary-merkle.sparsebundle"
+}

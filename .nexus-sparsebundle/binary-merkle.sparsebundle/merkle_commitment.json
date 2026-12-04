@@ -1,0 +1,15 @@
+{
+  "leaf_count": 1,
+  "tree_height": 0,
+  "sha256_merkle_root": "d842af6ccbc8d114ff73812d3e59712f8be02f7057c0a26dc868b9c6e277176f",
+  "blake2b_merkle_root": "0f0b43f105db81a7bad83e00655ba7a0d7a117d56d7d0c8174ca60356955a38fda3eaeaf47cb362f224570c104189e277775d0d401474c91acbed8af76a93766",
+  "leaves": [
+    {
+      "leaf_index": 0,
+      "band": "0",
+      "band_bytes": 8388608,
+      "sha256_leaf_hex": "d842af6ccbc8d114ff73812d3e59712f8be02f7057c0a26dc868b9c6e277176f",
+      "blake2b_leaf_hex": "0f0b43f105db81a7bad83e00655ba7a0d7a117d56d7d0c8174ca60356955a38fda3eaeaf47cb362f224570c104189e277775d0d401474c91acbed8af76a93766"
+    }
+  ]
+}

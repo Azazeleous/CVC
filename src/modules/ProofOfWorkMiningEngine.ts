@@ -1,14 +1,21 @@
 /**
  * Multi-Scheme Dynamic Proof-of-Work (PoW) Mining Engine
- * - Supports multiple hashing schemes: 'totient-prime', 'sha256', 'algebraic-tensor'
+ * - Supports schemes: 'totient-prime', 'sha256', 'algebraic-tensor', 'blake2b-merkle'
  * - Dynamic automatic difficulty switching & adaptive order of operations
- * - Turns simulation epochs and public datasets into fully linked immutable blocks
+ * - Generates FNV-1a-32 (+ modular inverse proof), HMAC-SHA256, BLAKE2b receipts,
+ *   and Dual-Root SHA-256 + BLAKE2b Merkle commitments per mined block
  */
 
 import { createHash } from 'crypto';
 import { TotientMedianSpectralWeighter } from './AutonomousDigitalTwinEngine';
+import {
+  buildTripleBlockReceipts,
+  computeDualMerkleRoots,
+  type DualMerkleSummary,
+  type TripleBlockReceipts,
+} from './UniversalHashRecoveryEngine';
 
-export type PoWHashScheme = 'totient-prime' | 'sha256' | 'algebraic-tensor';
+export type PoWHashScheme = 'totient-prime' | 'sha256' | 'algebraic-tensor' | 'blake2b-merkle';
 
 export interface PoWBlock {
   blockIndex: number;
@@ -23,29 +30,34 @@ export interface PoWBlock {
   minerId: string;
   hashRateHps: number;
   solveTimeMs: number;
+  tripleReceipts?: TripleBlockReceipts;
+  dualMerkle?: DualMerkleSummary;
 }
 
 class ProofOfWorkMiningEngine {
   private chain: PoWBlock[] = [];
   private minerId = 'nexus-node-' + Math.random().toString(36).substring(2, 6);
-  private currentDifficulty = 3; // Number of required leading zeros or prime modulo zero residues
-  private activeScheme: PoWHashScheme = 'totient-prime';
+  private currentDifficulty = 3; // Number of required leading zeros
+  private activeScheme: PoWHashScheme = 'blake2b-merkle';
 
   constructor() {
-    // Genesis block
+    const genesisHash = '0005a39f82b1c4e7d0123456789abcdef0123456789abcdef0123456789abcdef';
+    const genesisPayload = `0|${'0'.repeat(64)}|genesis-merkle-root|genesis-dataset|42|${genesisHash}`;
     this.chain.push({
       blockIndex: 0,
       timestamp: Date.now() - 60000,
       previousHash: '0000000000000000000000000000000000000000000000000000000000000000',
       merkleRoot: 'genesis-merkle-root',
-      scheme: 'totient-prime',
+      scheme: 'blake2b-merkle',
       difficulty: 2,
       nonce: 42,
-      hash: '0005a39f82b1c4e7d0123456789abcdef0123456789abcdef0123456789abcdef',
+      hash: genesisHash,
       datasetSignature: 'genesis-dataset',
       minerId: this.minerId,
       hashRateHps: 14200,
       solveTimeMs: 12,
+      tripleReceipts: buildTripleBlockReceipts(genesisPayload),
+      dualMerkle: computeDualMerkleRoots([Buffer.from(genesisHash, 'utf8')]),
     });
   }
 
@@ -54,13 +66,20 @@ class ProofOfWorkMiningEngine {
   }
 
   public setDifficulty(diff: number): void {
-    this.currentDifficulty = Math.max(1, Math.min(6, diff));
+    this.currentDifficulty = Math.max(1, Math.min(6, Math.round(diff)));
   }
 
   public computeHash(scheme: PoWHashScheme, payload: string, nonce: number): string {
     const raw = `${payload}|${nonce}|${scheme}`;
     if (scheme === 'sha256') {
       return createHash('sha256').update(raw).digest('hex');
+    }
+    if (scheme === 'blake2b-merkle') {
+      const b2b = createHash('blake2b512').update(raw).digest();
+      const leaf = createHash('sha256')
+        .update(Buffer.concat([Buffer.from([0x01]), b2b]))
+        .digest('hex');
+      return leaf;
     }
     if (scheme === 'totient-prime') {
       let acc = 0x5a;
@@ -80,7 +99,11 @@ class ProofOfWorkMiningEngine {
     return createHash('sha256').update(sha + '|tensor=' + (tensorSum * nonce) % 1000000007).digest('hex');
   }
 
-  public mineBlock(merkleRoot: string, datasetSignature: string, preferredScheme?: PoWHashScheme): PoWBlock {
+  public mineBlock(
+    merkleRoot: string,
+    datasetSignature: string,
+    preferredScheme?: PoWHashScheme
+  ): PoWBlock {
     const scheme = preferredScheme || this.activeScheme;
     const prevBlock = this.chain[this.chain.length - 1];
     const blockIndex = prevBlock.blockIndex + 1;
@@ -104,6 +127,11 @@ class ProofOfWorkMiningEngine {
     const solveTimeMs = Math.max(1, Math.round(tEnd - tStart));
     const hashRateHps = Math.round((nonce + 1) / (solveTimeMs / 1000));
 
+    const receiptPayload = `${payload}|${nonce}|${hash}`;
+    const tripleReceipts = buildTripleBlockReceipts(receiptPayload);
+    const provisionalHashes = [...this.chain.map((b) => Buffer.from(b.hash, 'utf8')), Buffer.from(hash, 'utf8')];
+    const dualMerkle = computeDualMerkleRoots(provisionalHashes);
+
     const newBlock: PoWBlock = {
       blockIndex,
       timestamp,
@@ -117,6 +145,8 @@ class ProofOfWorkMiningEngine {
       minerId: this.minerId,
       hashRateHps,
       solveTimeMs,
+      tripleReceipts,
+      dualMerkle,
     };
 
     this.chain.push(newBlock);
@@ -124,6 +154,20 @@ class ProofOfWorkMiningEngine {
       this.chain = [this.chain[0], ...this.chain.slice(-49)];
     }
     return newBlock;
+  }
+
+  public mineBurst(
+    burstCount: number,
+    merkleRoot: string,
+    datasetSignature: string,
+    preferredScheme?: PoWHashScheme
+  ): PoWBlock[] {
+    const count = Math.max(1, Math.min(8, Math.round(burstCount)));
+    const blocks: PoWBlock[] = [];
+    for (let i = 0; i < count; i++) {
+      blocks.push(this.mineBlock(merkleRoot, datasetSignature, preferredScheme));
+    }
+    return blocks;
   }
 
   public getChain(): PoWBlock[] {
