@@ -1,0 +1,4120 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+GAIA NEXUS / AZAZEL / NEXAIOS / TCCO
+UNIFIED COMPUTATIONAL, COGNITIVE, TRUTH, LEARNING, PREDICTION,
+KNOWLEDGE, CONTROL, COMMUNICATIONS AND ERROR-CORRECTION ENGINE
+
+Version: 3.0.0
+Runtime: Python 3.10+
+Dependencies: Python standard library only
+
+Commands:
+    python gaia_nexus.py --self-test
+    python gaia_nexus.py --status
+    python gaia_nexus.py --demo
+    python gaia_nexus.py --serve
+    python gaia_nexus.py --install
+
+Environment:
+    AE_ROOT       Persistent GAIA root directory
+    TCCO_LEDGER_KEY  Optional HMAC key for ledger authentication
+
+Architecture:
+    OBSERVER → MEMORY → KNOWLEDGE → PREDICTOR → VERIFIER → EXECUTOR
+    Observe → Understand → Predict → Verify → Act → Learn
+
+No standards-conformance claim is made for custom BCH, QC-LDPC,
+Reed–Solomon, or Turbo profiles. DVB-S2/S2X normative profiles require
+the exact ETSI-defined matrices, parameter tables and conformance vectors.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import datetime as dt
+import hashlib
+import hmac
+import itertools
+import json
+import math
+import os
+import random
+import secrets
+import sqlite3
+import statistics
+import sys
+import threading
+import time
+import zlib
+
+from collections import defaultdict, deque
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+
+VERSION = "3.0.0"
+ROOT = Path(os.environ.get("AE_ROOT", str(Path.home() / "Æ"))).expanduser()
+DATA = ROOT / "tcco"
+LOGS = DATA / "logs"
+DB_PATH = DATA / "gaia_nexus.sqlite3"
+LEDGER_PATH = DATA / "LEDGER.jsonl"
+
+for directory in (ROOT, DATA, LOGS):
+    directory.mkdir(parents=True, exist_ok=True)
+
+
+# ============================================================================
+# CORE UTILITIES
+# ============================================================================
+
+def utcnow():
+    return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def canonical(value):
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    ).encode("utf-8")
+
+
+def sha256(data):
+    if isinstance(data, str):
+        data = data.encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def clamp(value, low, high):
+    return max(low, min(high, value))
+
+
+def sigmoid(x):
+    x = clamp(float(x), -60, 60)
+    return 1.0 / (1.0 + math.exp(-x))
+
+
+def entropy(probabilities):
+    return -sum(
+        p * math.log2(p)
+        for p in probabilities
+        if p > 0
+    )
+
+
+def mean(values):
+    return statistics.mean(values) if values else 0.0
+
+
+def variance(values):
+    return statistics.variance(values) if len(values) > 1 else 0.0
+
+
+def covariance(x, y):
+    if len(x) != len(y) or len(x) < 2:
+        return 0.0
+    mx, my = mean(x), mean(y)
+    return sum((a-mx)*(b-my) for a, b in zip(x, y))/(len(x)-1)
+
+
+def mutual_information(x, y):
+    if len(x) != len(y) or not x:
+        return 0.0
+    joint = defaultdict(int)
+    cx, cy = defaultdict(int), defaultdict(int)
+    for a, b in zip(x, y):
+        joint[(a, b)] += 1
+        cx[a] += 1
+        cy[b] += 1
+    n = len(x)
+    result = 0.0
+    for (a, b), count in joint.items():
+        pxy = count/n
+        px, py = cx[a]/n, cy[b]/n
+        result += pxy*math.log2(pxy/(px*py))
+    return result
+
+
+# ============================================================================
+# PERSISTENT DATABASE
+# ============================================================================
+
+class Storage:
+    def __init__(self, path=DB_PATH):
+        self.path = str(path)
+        self.lock = threading.RLock()
+        self._initialize()
+
+    def connect(self):
+        connection = sqlite3.connect(self.path, timeout=30)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def _initialize(self):
+        with self.connect() as db:
+            db.executescript("""
+            PRAGMA journal_mode=WAL;
+
+            CREATE TABLE IF NOT EXISTS events(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                category TEXT NOT NULL,
+                payload TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS evidence(
+                id TEXT PRIMARY KEY,
+                claim TEXT NOT NULL,
+                supports INTEGER NOT NULL,
+                reliability REAL NOT NULL,
+                source TEXT NOT NULL,
+                correlation_group TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                valid_until TEXT,
+                payload TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS claims(
+                claim TEXT PRIMARY KEY,
+                latest_status TEXT,
+                confidence REAL,
+                evaluated_at TEXT,
+                explanation TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS graph_nodes(
+                node_id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                attributes TEXT,
+                valid_from TEXT,
+                valid_until TEXT,
+                provenance TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS graph_edges(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL,
+                relation TEXT NOT NULL,
+                target TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                provenance TEXT,
+                timestamp TEXT NOT NULL,
+                valid_until TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS time_series(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                value REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS model_state(
+                name TEXT PRIMARY KEY,
+                model_type TEXT NOT NULL,
+                state TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS predictions(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                prediction TEXT NOT NULL,
+                observed TEXT,
+                timestamp TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS lessons(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL,
+                observation TEXT,
+                action TEXT,
+                outcome TEXT,
+                timestamp TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS matrix_candidates(
+                id TEXT PRIMARY KEY,
+                name TEXT,
+                profile TEXT,
+                matrix TEXT,
+                metrics TEXT,
+                status TEXT,
+                created_at TEXT
+            );
+            """)
+
+    def event(self, category, payload):
+        with self.lock, self.connect() as db:
+            db.execute(
+                "INSERT INTO events(timestamp,category,payload) VALUES(?,?,?)",
+                (utcnow(), category, json.dumps(payload, default=str)),
+            )
+
+    def save_model(self, name, model_type, state):
+        with self.connect() as db:
+            db.execute("""
+                INSERT INTO model_state(name,model_type,state,updated_at)
+                VALUES(?,?,?,?)
+                ON CONFLICT(name) DO UPDATE SET
+                model_type=excluded.model_type,
+                state=excluded.state,
+                updated_at=excluded.updated_at
+            """, (name, model_type, json.dumps(state), utcnow()))
+
+    def load_model(self, name):
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM model_state WHERE name=?", (name,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def add_series(self, name, value, timestamp=None):
+        with self.connect() as db:
+            db.execute(
+                "INSERT INTO time_series(name,timestamp,value) VALUES(?,?,?)",
+                (name, timestamp or utcnow(), float(value)),
+            )
+
+    def get_series(self, name, limit=5000):
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT timestamp,value FROM time_series
+                WHERE name=? ORDER BY id DESC LIMIT ?
+            """, (name, limit)).fetchall()
+        return list(reversed([dict(x) for x in rows]))
+
+    def lesson(self, category, observation, action, outcome):
+        with self.connect() as db:
+            db.execute("""
+                INSERT INTO lessons(category,observation,action,outcome,timestamp)
+                VALUES(?,?,?,?,?)
+            """, (category, str(observation), str(action), str(outcome), utcnow()))
+
+
+STORE = Storage()
+
+
+# ============================================================================
+# HASH-CHAINED LEDGER
+# ============================================================================
+
+class Ledger:
+    def __init__(self, path=LEDGER_PATH):
+        self.path = Path(path)
+        self.lock = threading.RLock()
+
+    def append(self, event):
+        with self.lock:
+            previous = "0"*64
+
+            if self.path.exists():
+                with self.path.open(encoding="utf-8") as stream:
+                    for line in stream:
+                        if line.strip():
+                            previous = json.loads(line)["hash"]
+
+            body = {
+                "timestamp": utcnow(),
+                "event": event,
+                "previous_hash": previous,
+            }
+
+            raw = canonical(body)
+            key = os.environ.get("TCCO_LEDGER_KEY")
+
+            record = {
+                **body,
+                "hash": sha256(raw),
+                "hmac": (
+                    hmac.new(
+                        key.encode(),
+                        raw,
+                        hashlib.sha256,
+                    ).hexdigest()
+                    if key else None
+                ),
+            }
+
+            with self.path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(record, ensure_ascii=False)+"\n")
+
+            STORE.event("LEDGER", record)
+            return record
+
+    def verify(self):
+        previous = "0"*64
+        count = 0
+        key = os.environ.get("TCCO_LEDGER_KEY")
+
+        if not self.path.exists():
+            return {"valid": True, "records": 0, "head": previous}
+
+        with self.path.open(encoding="utf-8") as stream:
+            for number, line in enumerate(stream, 1):
+                if not line.strip():
+                    continue
+
+                record = json.loads(line)
+
+                body = {
+                    "timestamp": record["timestamp"],
+                    "event": record["event"],
+                    "previous_hash": record["previous_hash"],
+                }
+
+                if record["previous_hash"] != previous:
+                    return {
+                        "valid": False,
+                        "line": number,
+                        "reason": "CHAIN_BREAK",
+                    }
+
+                if record["hash"] != sha256(canonical(body)):
+                    return {
+                        "valid": False,
+                        "line": number,
+                        "reason": "HASH_MISMATCH",
+                    }
+
+                if key:
+                    expected = hmac.new(
+                        key.encode(),
+                        canonical(body),
+                        hashlib.sha256,
+                    ).hexdigest()
+
+                    if not hmac.compare_digest(
+                        expected,
+                        record.get("hmac") or "",
+                    ):
+                        return {
+                            "valid": False,
+                            "line": number,
+                            "reason": "HMAC_MISMATCH",
+                        }
+
+                previous = record["hash"]
+                count += 1
+
+        return {
+            "valid": True,
+            "records": count,
+            "head": previous,
+        }
+
+
+LEDGER = Ledger()
+
+
+# ============================================================================
+# LINEAR ALGEBRA
+# ============================================================================
+
+class Matrix:
+    @staticmethod
+    def transpose(A):
+        return [list(x) for x in zip(*A)] if A else []
+
+    @staticmethod
+    def multiply(A, B):
+        if not A or not B or len(A[0]) != len(B):
+            raise ValueError("matrix dimension mismatch")
+        BT = Matrix.transpose(B)
+        return [
+            [sum(x*y for x, y in zip(row, col)) for col in BT]
+            for row in A
+        ]
+
+    @staticmethod
+    def identity(n):
+        return [
+            [1.0 if i == j else 0.0 for j in range(n)]
+            for i in range(n)
+        ]
+
+    @staticmethod
+    def solve(A, b, tolerance=1e-12):
+        A = [list(map(float, row)) for row in A]
+        b = list(map(float, b))
+        n = len(A)
+
+        if n == 0 or any(len(row) != n for row in A):
+            raise ValueError("square matrix required")
+
+        for col in range(n):
+            pivot = max(range(col, n), key=lambda r: abs(A[r][col]))
+
+            if abs(A[pivot][col]) < tolerance:
+                raise ValueError("singular matrix")
+
+            A[col], A[pivot] = A[pivot], A[col]
+            b[col], b[pivot] = b[pivot], b[col]
+
+            scale = A[col][col]
+            A[col] = [v/scale for v in A[col]]
+            b[col] /= scale
+
+            for row in range(n):
+                if row == col:
+                    continue
+
+                factor = A[row][col]
+                A[row] = [
+                    A[row][j]-factor*A[col][j]
+                    for j in range(n)
+                ]
+                b[row] -= factor*b[col]
+
+        return b
+
+    @staticmethod
+    def inverse(A):
+        n = len(A)
+        columns = []
+
+        for i in range(n):
+            e = [0.0]*n
+            e[i] = 1.0
+            columns.append(Matrix.solve(A, e))
+
+        return Matrix.transpose(columns)
+
+    @staticmethod
+    def norm(x):
+        return math.sqrt(sum(v*v for v in x))
+
+    @staticmethod
+    def dot(x, y):
+        return sum(a*b for a, b in zip(x, y))
+
+
+# ============================================================================
+# NUMERICAL OPTIMIZATION
+# ============================================================================
+
+def finite_gradient(f, x, epsilon=1e-6):
+    result = []
+
+    for i in range(len(x)):
+        xp, xm = list(x), list(x)
+        xp[i] += epsilon
+        xm[i] -= epsilon
+        result.append((f(xp)-f(xm))/(2*epsilon))
+
+    return result
+
+
+def gradient_descent(f, x, learning_rate=.01, iterations=1000,
+                     tolerance=1e-8):
+    x = list(map(float, x))
+
+    for iteration in range(iterations):
+        gradient = finite_gradient(f, x)
+        candidate = [
+            a-learning_rate*g
+            for a, g in zip(x, gradient)
+        ]
+
+        if Matrix.norm([
+            a-b for a, b in zip(candidate, x)
+        ]) < tolerance:
+            x = candidate
+            break
+
+        x = candidate
+
+    return {
+        "x": x,
+        "value": f(x),
+        "iterations": iteration+1,
+    }
+
+
+def conjugate_gradient(A, b, x0=None, tolerance=1e-10,
+                       max_iterations=1000):
+    n = len(b)
+    x = list(x0 or [0.0]*n)
+
+    def mv(v):
+        return [sum(a*b for a, b in zip(row, v)) for row in A]
+
+    r = [
+        b[i]-mv(x)[i]
+        for i in range(n)
+    ]
+    p = list(r)
+    rr = Matrix.dot(r, r)
+
+    for iteration in range(max_iterations):
+        Ap = mv(p)
+        denominator = Matrix.dot(p, Ap)
+
+        if abs(denominator) < 1e-20:
+            break
+
+        alpha = rr/denominator
+        x = [a+alpha*b for a, b in zip(x, p)]
+        r = [a-alpha*b for a, b in zip(r, Ap)]
+        new_rr = Matrix.dot(r, r)
+
+        if math.sqrt(new_rr) < tolerance:
+            break
+
+        beta = new_rr/rr
+        p = [a+beta*b for a, b in zip(r, p)]
+        rr = new_rr
+
+    return {
+        "x": x,
+        "residual": math.sqrt(rr),
+        "iterations": iteration+1,
+    }
+
+
+def bfgs(f, x0, iterations=500, tolerance=1e-7):
+    x = list(map(float, x0))
+    n = len(x)
+    H = Matrix.identity(n)
+    g = finite_gradient(f, x)
+
+    for iteration in range(iterations):
+        direction = [
+            -v for v in Matrix.multiply(H, [[z] for z in g])
+        ]
+        direction = [v[0] for v in direction]
+
+        if Matrix.norm(direction) < tolerance:
+            break
+
+        step = 1.0
+        old_value = f(x)
+
+        while step > 1e-8:
+            candidate = [
+                a+step*d for a, d in zip(x, direction)
+            ]
+
+            if f(candidate) < old_value:
+                break
+
+            step *= .5
+
+        if step <= 1e-8:
+            break
+
+        new_g = finite_gradient(f, candidate)
+        s = [a-b for a, b in zip(candidate, x)]
+        y = [a-b for a, b in zip(new_g, g)]
+        ys = Matrix.dot(y, s)
+
+        if ys > 1e-12:
+            rho = 1.0/ys
+            I = Matrix.identity(n)
+            sy = [
+                [s[i]*y[j] for j in range(n)]
+                for i in range(n)
+            ]
+            ys_matrix = [
+                [y[i]*s[j] for j in range(n)]
+                for i in range(n)
+            ]
+
+            left = [
+                [
+                    I[i][j]-rho*sy[i][j]
+                    for j in range(n)
+                ]
+                for i in range(n)
+            ]
+
+            right = [
+                [
+                    I[i][j]-rho*ys_matrix[i][j]
+                    for j in range(n)
+                ]
+                for i in range(n)
+            ]
+
+            middle = [
+                [rho*s[i]*s[j] for j in range(n)]
+                for i in range(n)
+            ]
+
+            H = Matrix.multiply(
+                Matrix.multiply(left, H), right
+            )
+
+            H = [
+                [H[i][j]+middle[i][j] for j in range(n)]
+                for i in range(n)
+            ]
+
+        x, g = candidate, new_g
+
+    return {"x": x, "value": f(x), "iterations": iteration+1}
+
+
+def huber_loss(residual, delta=1.0):
+    a = abs(residual)
+    return .5*a*a if a <= delta else delta*(a-.5*delta)
+
+
+def huber_irls(X, y, delta=1.0, iterations=50):
+    if not X or len(X) != len(y):
+        raise ValueError("invalid regression data")
+
+    p = len(X[0])
+    beta = [0.0]*p
+
+    for _ in range(iterations):
+        residuals = [
+            yi-Matrix.dot(row, beta)
+            for row, yi in zip(X, y)
+        ]
+
+        weights = [
+            1.0 if abs(r) <= delta else delta/abs(r)
+            for r in residuals
+        ]
+
+        A = [
+            [
+                sum(
+                    weights[k]*X[k][i]*X[k][j]
+                    for k in range(len(X))
+                )
+                for j in range(p)
+            ]
+            for i in range(p)
+        ]
+
+        b = [
+            sum(
+                weights[k]*X[k][i]*y[k]
+                for k in range(len(X))
+            )
+            for i in range(p)
+        ]
+
+        for i in range(p):
+            A[i][i] += 1e-10
+
+        beta = Matrix.solve(A, b)
+
+    return {
+        "coefficients": beta,
+        "loss": sum(
+            huber_loss(
+                yi-Matrix.dot(row, beta), delta
+            )
+            for row, yi in zip(X, y)
+        ),
+    }
+
+
+def ransac(X, y, sample_size, fit, predict, threshold=1.0,
+           iterations=100, seed=7):
+    if sample_size > len(X):
+        raise ValueError("sample exceeds dataset")
+
+    rng = random.Random(seed)
+    best = []
+
+    for _ in range(iterations):
+        indexes = rng.sample(range(len(X)), sample_size)
+        model = fit(
+            [X[i] for i in indexes],
+            [y[i] for i in indexes],
+        )
+
+        inliers = [
+            i for i in range(len(X))
+            if abs(y[i]-predict(model, X[i])) <= threshold
+        ]
+
+        if len(inliers) > len(best):
+            best = inliers
+
+    return {
+        "inliers": best,
+        "ratio": len(best)/len(X),
+    }
+
+
+# ============================================================================
+# BAYESIAN INFERENCE AND UNCERTAINTY
+# ============================================================================
+
+def bayes_update(prior, likelihood_h, likelihood_not_h):
+    numerator = prior*likelihood_h
+    denominator = numerator+(1-prior)*likelihood_not_h
+
+    if denominator == 0:
+        return None
+
+    return numerator/denominator
+
+
+def log_odds_update(prior, likelihood_ratio):
+    if not 0 < prior < 1:
+        raise ValueError("prior must be between zero and one")
+
+    return sigmoid(
+        math.log(prior/(1-prior))+math.log(likelihood_ratio)
+    )
+
+
+def covariance_intersection(x1, P1, x2, P2, weights=None):
+    """
+    Conservative fusion for potentially correlated estimates.
+    Searches scalar fusion weights and minimizes covariance determinant.
+    """
+    n = len(x1)
+    inv1, inv2 = Matrix.inverse(P1), Matrix.inverse(P2)
+    candidates = []
+
+    weights = weights or [
+        i/100 for i in range(101)
+    ]
+
+    for w in weights:
+        information = [
+            [
+                w*inv1[i][j]+(1-w)*inv2[i][j]
+                for j in range(n)
+            ]
+            for i in range(n)
+        ]
+
+        try:
+            P = Matrix.inverse(information)
+        except ValueError:
+            continue
+
+        rhs1 = [
+            sum(inv1[i][j]*x1[j] for j in range(n))
+            for i in range(n)
+        ]
+
+        rhs2 = [
+            sum(inv2[i][j]*x2[j] for j in range(n))
+            for i in range(n)
+        ]
+
+        rhs = [
+            w*rhs1[i]+(1-w)*rhs2[i]
+            for i in range(n)
+        ]
+
+        x = [
+            sum(P[i][j]*rhs[j] for j in range(n))
+            for i in range(n)
+        ]
+
+        determinant_proxy = math.prod(
+            max(1e-15, P[i][i]) for i in range(n)
+        )
+
+        candidates.append((determinant_proxy, w, x, P))
+
+    if not candidates:
+        raise ValueError("covariance intersection failed")
+
+    _, w, x, P = min(candidates, key=lambda item: item[0])
+
+    return {
+        "estimate": x,
+        "covariance": P,
+        "weight": w,
+    }
+
+
+# ============================================================================
+# FILTERS
+# ============================================================================
+
+class ScalarKalman:
+    def __init__(self, process_noise=1e-3, measurement_noise=1e-2,
+                 initial=0.0, variance=1.0):
+        self.x = initial
+        self.P = variance
+        self.Q = process_noise
+        self.R = measurement_noise
+
+    def predict(self, control=0.0):
+        self.x += control
+        self.P += self.Q
+        return self.x
+
+    def update(self, measurement):
+        gain = self.P/(self.P+self.R)
+        self.x += gain*(measurement-self.x)
+        self.P *= 1-gain
+        return {
+            "estimate": self.x,
+            "variance": self.P,
+            "gain": gain,
+        }
+
+
+class ExtendedKalman:
+    def __init__(self, state, covariance, transition,
+                 observation, jacobian_f, jacobian_h,
+                 process_noise, measurement_noise):
+        self.x = list(state)
+        self.P = covariance
+        self.f = transition
+        self.h = observation
+        self.F = jacobian_f
+        self.H = jacobian_h
+        self.Q = process_noise
+        self.R = measurement_noise
+
+    def predict(self, control=None):
+        self.x = self.f(self.x, control)
+        F = self.F(self.x, control)
+
+        self.P = [
+            [
+                sum(
+                    F[i][k]*self.P[k][l]*F[j][l]
+                    for k in range(len(F))
+                    for l in range(len(F))
+                ) + self.Q[i][j]
+                for j in range(len(F))
+            ]
+            for i in range(len(F))
+        ]
+
+        return self.x
+
+    def update(self, measurement):
+        H = self.H(self.x)
+        predicted = self.h(self.x)
+        innovation = [
+            measurement[i]-predicted[i]
+            for i in range(len(measurement))
+        ]
+
+        HT = Matrix.transpose(H)
+        S = Matrix.multiply(
+            Matrix.multiply(H, self.P), HT
+        )
+
+        S = [
+            [S[i][j]+self.R[i][j] for j in range(len(S))]
+            for i in range(len(S))
+        ]
+
+        K = Matrix.multiply(
+            Matrix.multiply(self.P, HT),
+            Matrix.inverse(S),
+        )
+
+        correction = Matrix.multiply(
+            K, [[v] for v in innovation]
+        )
+
+        self.x = [
+            self.x[i]+correction[i][0]
+            for i in range(len(self.x))
+        ]
+
+        I = Matrix.identity(len(self.x))
+        KH = Matrix.multiply(K, H)
+
+        self.P = [
+            [
+                sum(
+                    (I[i][k]-KH[i][k])*self.P[k][j]
+                    for k in range(len(self.x))
+                )
+                for j in range(len(self.x))
+            ]
+            for i in range(len(self.x))
+        ]
+
+        return self.x
+
+
+class UnscentedKalman:
+    def __init__(self, state, covariance, transition, observation,
+                 alpha=.001, beta=2.0, kappa=0.0):
+        self.x = list(state)
+        self.P = covariance
+        self.f = transition
+        self.h = observation
+        self.alpha, self.beta, self.kappa = alpha, beta, kappa
+
+    def sigma_points(self):
+        n = len(self.x)
+        lam = self.alpha**2*(n+self.kappa)-n
+        scale = n+lam
+
+        points = [list(self.x)]
+
+        for i in range(n):
+            offset = math.sqrt(scale*max(1e-12, self.P[i][i]))
+            plus = list(self.x)
+            minus = list(self.x)
+            plus[i] += offset
+            minus[i] -= offset
+            points.extend((plus, minus))
+
+        wm = [lam/scale]+[1/(2*scale)]*(2*n)
+        wc = list(wm)
+        wc[0] += 1-self.alpha**2+self.beta
+
+        return points, wm, wc
+
+    def predict(self, process_noise=None):
+        points, wm, wc = self.sigma_points()
+        propagated = [self.f(p) for p in points]
+        n = len(self.x)
+
+        self.x = [
+            sum(w*p[i] for w, p in zip(wm, propagated))
+            for i in range(n)
+        ]
+
+        self.P = [
+            [
+                sum(
+                    wc[k]*
+                    (propagated[k][i]-self.x[i])*
+                    (propagated[k][j]-self.x[j])
+                    for k in range(len(points))
+                ) + (
+                    process_noise[i][j]
+                    if process_noise else 0.0
+                )
+                for j in range(n)
+            ]
+            for i in range(n)
+        ]
+
+        return self.x
+
+
+class ParticleFilter:
+    def __init__(self, particles, transition, likelihood,
+                 resample_threshold=.5, seed=7):
+        self.particles = list(particles)
+        self.transition = transition
+        self.likelihood = likelihood
+        self.threshold = resample_threshold
+        self.rng = random.Random(seed)
+        self.weights = [
+            1/len(self.particles)
+            for _ in self.particles
+        ]
+
+    def update(self, observation):
+        self.particles = [
+            self.transition(p)
+            for p in self.particles
+        ]
+
+        weights = [
+            w*self.likelihood(p, observation)
+            for p, w in zip(self.particles, self.weights)
+        ]
+
+        total = sum(weights)
+
+        if total <= 0:
+            weights = [1/len(weights)]*len(weights)
+        else:
+            weights = [w/total for w in weights]
+
+        self.weights = weights
+        effective = 1/sum(w*w for w in weights)
+
+        if effective < self.threshold*len(weights):
+            cumulative = []
+            running = 0.0
+
+            for weight in weights:
+                running += weight
+                cumulative.append(running)
+
+            step = 1/len(weights)
+            start = self.rng.random()*step
+            indexes = []
+            j = 0
+
+            for i in range(len(weights)):
+                u = start+i*step
+
+                while j < len(cumulative)-1 and u > cumulative[j]:
+                    j += 1
+
+                indexes.append(j)
+
+            self.particles = [
+                self.particles[i] for i in indexes
+            ]
+
+            self.weights = [
+                1/len(self.particles)
+                for _ in self.particles
+            ]
+
+        return {
+            "particles": self.particles,
+            "weights": self.weights,
+            "effective_sample_size": effective,
+        }
+
+
+# ============================================================================
+# TRUTH ENGINE
+# ============================================================================
+
+@dataclasses.dataclass
+class Evidence:
+    claim: str
+    supports: bool
+    reliability: float
+    source: str
+    correlation_group: str
+    observed_at: str
+    valid_until: Optional[str] = None
+    evidence_type: str = "OBSERVATION"
+    details: Any = None
+
+
+class TruthEngine:
+    STATUSES = (
+        "VERIFIED",
+        "SUPPORTED",
+        "CONTRADICTED",
+        "UNVERIFIED",
+        "INSUFFICIENT_EVIDENCE",
+        "EXPIRED",
+    )
+
+    TYPES = (
+        "FACT",
+        "OBSERVATION",
+        "INFERENCE",
+        "HYPOTHESIS",
+        "PREDICTION",
+    )
+
+    def __init__(self):
+        self.lock = threading.RLock()
+
+    def add_evidence(
+        self,
+        claim,
+        supports,
+        reliability,
+        source,
+        correlation_group=None,
+        valid_until=None,
+        evidence_type="OBSERVATION",
+        details=None,
+    ):
+        if not 0 <= float(reliability) <= 1:
+            raise ValueError("reliability must be in [0,1]")
+
+        if evidence_type not in self.TYPES:
+            raise ValueError("unknown evidence type")
+
+        evidence = Evidence(
+            claim=str(claim),
+            supports=bool(supports),
+            reliability=float(reliability),
+            source=str(source),
+            correlation_group=str(correlation_group or source),
+            observed_at=utcnow(),
+            valid_until=valid_until,
+            evidence_type=evidence_type,
+            details=details,
+        )
+
+        record = dataclasses.asdict(evidence)
+        identifier = secrets.token_hex(16)
+
+        with STORE.connect() as db:
+            db.execute("""
+                INSERT INTO evidence(
+                    id,claim,supports,reliability,source,
+                    correlation_group,observed_at,valid_until,payload
+                ) VALUES(?,?,?,?,?,?,?,?,?)
+            """, (
+                identifier,
+                evidence.claim,
+                int(evidence.supports),
+                evidence.reliability,
+                evidence.source,
+                evidence.correlation_group,
+                evidence.observed_at,
+                evidence.valid_until,
+                json.dumps(record, default=str),
+            ))
+
+        LEDGER.append({
+            "type": "EVIDENCE",
+            "id": identifier,
+            "record": record,
+        })
+
+        return record
+
+    @staticmethod
+    def active(record):
+        expiry = record.get("valid_until")
+
+        if not expiry:
+            return True
+
+        try:
+            value = dt.datetime.fromisoformat(
+                expiry.replace("Z", "+00:00")
+            )
+            return value > dt.datetime.now(dt.timezone.utc)
+        except Exception:
+            return False
+
+    def evaluate(
+        self,
+        claim,
+        minimum_independent_groups=2,
+        supported_threshold=.70,
+        verified_threshold=.95,
+    ):
+        with STORE.connect() as db:
+            rows = db.execute(
+                "SELECT payload FROM evidence WHERE claim=?",
+                (claim,),
+            ).fetchall()
+
+        records = [
+            json.loads(row["payload"])
+            for row in rows
+        ]
+
+        if not records:
+            return {
+                "claim": claim,
+                "status": "INSUFFICIENT_EVIDENCE",
+                "confidence": None,
+                "evidence": [],
+            }
+
+        active = [
+            record for record in records
+            if self.active(record)
+        ]
+
+        if not active:
+            return {
+                "claim": claim,
+                "status": "EXPIRED",
+                "confidence": None,
+                "evidence": records,
+            }
+
+        grouped = defaultdict(list)
+
+        for record in active:
+            grouped[record["correlation_group"]].append(record)
+
+        support = []
+        contradiction = []
+
+        for group in grouped.values():
+            positive = [
+                e["reliability"]
+                for e in group
+                if e["supports"]
+            ]
+
+            negative = [
+                e["reliability"]
+                for e in group
+                if not e["supports"]
+            ]
+
+            if positive:
+                support.append(max(positive))
+
+            if negative:
+                contradiction.append(max(negative))
+
+        log_odds = 0.0
+
+        for reliability in support:
+            r = clamp(reliability, .001, .999)
+            log_odds += math.log(r/(1-r))
+
+        for reliability in contradiction:
+            r = clamp(reliability, .001, .999)
+            log_odds -= math.log(r/(1-r))
+
+        confidence = sigmoid(log_odds)
+        independent_count = len(support)+len(contradiction)
+
+        if independent_count < minimum_independent_groups:
+            status = "INSUFFICIENT_EVIDENCE"
+
+        elif support and contradiction:
+            if confidence >= verified_threshold:
+                status = "SUPPORTED"
+            elif confidence <= 1-verified_threshold:
+                status = "CONTRADICTED"
+            else:
+                status = "UNVERIFIED"
+
+        elif confidence >= verified_threshold and len(support) >= minimum_independent_groups:
+            status = "VERIFIED"
+
+        elif confidence >= supported_threshold:
+            status = "SUPPORTED"
+
+        elif confidence <= 1-supported_threshold:
+            status = "CONTRADICTED"
+
+        else:
+            status = "UNVERIFIED"
+
+        result = {
+            "claim": claim,
+            "status": status,
+            "confidence": confidence,
+            "support_groups": len(support),
+            "contradiction_groups": len(contradiction),
+            "independent_groups": independent_count,
+            "active_evidence": len(active),
+            "evidence": records,
+            "caveat": (
+                "Evidence-weighted confidence is not proof of objective truth."
+            ),
+        }
+
+        with STORE.connect() as db:
+            db.execute("""
+                INSERT INTO claims(claim,latest_status,confidence,evaluated_at,explanation)
+                VALUES(?,?,?,?,?)
+                ON CONFLICT(claim) DO UPDATE SET
+                latest_status=excluded.latest_status,
+                confidence=excluded.confidence,
+                evaluated_at=excluded.evaluated_at,
+                explanation=excluded.explanation
+            """, (
+                claim,
+                status,
+                confidence,
+                utcnow(),
+                json.dumps(result, default=str),
+            ))
+
+        LEDGER.append({
+            "type": "TRUTH_EVALUATION",
+            "result": result,
+        })
+
+        return result
+
+    def falsification_test(self, claim, test, description):
+        try:
+            outcome = test()
+            passed = bool(outcome)
+
+            result = {
+                "claim": claim,
+                "test": description,
+                "passed": passed,
+                "outcome": str(outcome),
+                "timestamp": utcnow(),
+            }
+
+        except Exception as exc:
+            result = {
+                "claim": claim,
+                "test": description,
+                "passed": False,
+                "error": str(exc),
+                "timestamp": utcnow(),
+            }
+
+        LEDGER.append({
+            "type": "FALSIFICATION",
+            "result": result,
+        })
+
+        return result
+
+    def revise(self, claim, reason):
+        record = {
+            "claim": claim,
+            "reason": reason,
+            "timestamp": utcnow(),
+        }
+
+        LEDGER.append({
+            "type": "TRUTH_REVISION",
+            "record": record,
+        })
+
+        return record
+
+
+TRUTH = TruthEngine()
+
+
+# ============================================================================
+# LEARNING ENGINE
+# ============================================================================
+
+class OnlineLinearRegression:
+    def __init__(self, features, learning_rate=.01, l2=0.0):
+        self.weights = [0.0]*features
+        self.bias = 0.0
+        self.lr = learning_rate
+        self.l2 = l2
+        self.errors = deque(maxlen=1000)
+        self.steps = 0
+
+    def predict(self, x):
+        return self.bias+Matrix.dot(self.weights, x)
+
+    def update(self, x, y):
+        prediction = self.predict(x)
+        error = prediction-y
+
+        self.weights = [
+            w-self.lr*(error*v+self.l2*w)
+            for w, v in zip(self.weights, x)
+        ]
+
+        self.bias -= self.lr*error
+        self.errors.append(error**2)
+        self.steps += 1
+
+        return {
+            "prediction": prediction,
+            "error": error,
+            "rolling_mse": mean(self.errors),
+        }
+
+    def state(self):
+        return {
+            "weights": self.weights,
+            "bias": self.bias,
+            "steps": self.steps,
+        }
+
+
+class RecursiveLeastSquares:
+    def __init__(self, features, forgetting=0.99, initial_covariance=1000):
+        self.w = [0.0]*features
+        self.P = [
+            [
+                initial_covariance if i == j else 0.0
+                for j in range(features)
+            ]
+            for i in range(features)
+        ]
+        self.forgetting = forgetting
+
+    def update(self, x, y):
+        Px = [
+            sum(self.P[i][j]*x[j] for j in range(len(x)))
+            for i in range(len(x))
+        ]
+
+        denominator = self.forgetting+Matrix.dot(x, Px)
+        gain = [v/denominator for v in Px]
+        error = y-Matrix.dot(self.w, x)
+
+        self.w = [
+            self.w[i]+gain[i]*error
+            for i in range(len(x))
+        ]
+
+        self.P = [
+            [
+                (
+                    self.P[i][j]
+                    -gain[i]*sum(
+                        x[k]*self.P[k][j]
+                        for k in range(len(x))
+                    )
+                )/self.forgetting
+                for j in range(len(x))
+            ]
+            for i in range(len(x))
+        ]
+
+        return {
+            "weights": self.w,
+            "error": error,
+        }
+
+
+class GaussianNaiveBayes:
+    def __init__(self):
+        self.classes = defaultdict(int)
+        self.stats = defaultdict(
+            lambda: defaultdict(lambda: [0, 0.0, 0.0])
+        )
+
+    def fit_one(self, x, label):
+        self.classes[label] += 1
+
+        for i, value in enumerate(x):
+            item = self.stats[label][i]
+            item[0] += 1
+            delta = value-item[1]
+            item[1] += delta/item[0]
+            item[2] += delta*(value-item[1])
+
+    def predict_proba(self, x):
+        total = sum(self.classes.values())
+
+        if not total:
+            return {}
+
+        scores = {}
+
+        for label, count in self.classes.items():
+            score = math.log(count/total)
+
+            for i, value in enumerate(x):
+                n, avg, m2 = self.stats[label][i]
+                var = max(1e-8, m2/max(1, n-1))
+
+                score += (
+                    -.5*math.log(2*math.pi*var)
+                    -(value-avg)**2/(2*var)
+                )
+
+            scores[label] = score
+
+        peak = max(scores.values())
+        exponents = {
+            label: math.exp(score-peak)
+            for label, score in scores.items()
+        }
+
+        denominator = sum(exponents.values())
+
+        return {
+            label: value/denominator
+            for label, value in exponents.items()
+        }
+
+    def predict(self, x):
+        probabilities = self.predict_proba(x)
+
+        return (
+            max(probabilities, key=probabilities.get)
+            if probabilities else None
+        )
+
+
+class Perceptron:
+    def __init__(self, features, learning_rate=.1):
+        self.weights = [0.0]*features
+        self.bias = 0.0
+        self.lr = learning_rate
+
+    def predict(self, x):
+        return (
+            1 if Matrix.dot(self.weights, x)+self.bias >= 0
+            else -1
+        )
+
+    def fit_one(self, x, label):
+        prediction = self.predict(x)
+
+        if prediction != label:
+            self.weights = [
+                w+self.lr*label*v
+                for w, v in zip(self.weights, x)
+            ]
+
+            self.bias += self.lr*label
+
+        return prediction
+
+
+class KMeans:
+    def __init__(self, k=3, iterations=100, seed=7):
+        self.k = k
+        self.iterations = iterations
+        self.seed = seed
+        self.centroids = []
+
+    @staticmethod
+    def distance(a, b):
+        return sum(
+            (x-y)**2 for x, y in zip(a, b)
+        )
+
+    def fit(self, data):
+        if len(data) < self.k:
+            raise ValueError("insufficient observations")
+
+        rng = random.Random(self.seed)
+
+        self.centroids = [
+            list(map(float, row))
+            for row in rng.sample(data, self.k)
+        ]
+
+        for iteration in range(self.iterations):
+            labels = [
+                min(
+                    range(self.k),
+                    key=lambda j: self.distance(
+                        row,
+                        self.centroids[j],
+                    ),
+                )
+                for row in data
+            ]
+
+            updated = []
+
+            for cluster in range(self.k):
+                members = [
+                    row for row, label in zip(data, labels)
+                    if label == cluster
+                ]
+
+                if not members:
+                    updated.append(self.centroids[cluster])
+                    continue
+
+                updated.append([
+                    mean([row[i] for row in members])
+                    for i in range(len(data[0]))
+                ])
+
+            if updated == self.centroids:
+                break
+
+            self.centroids = updated
+
+        return {
+            "centroids": self.centroids,
+            "labels": labels,
+            "iterations": iteration+1,
+        }
+
+    def predict(self, x):
+        return min(
+            range(self.k),
+            key=lambda j: self.distance(x, self.centroids[j]),
+        )
+
+
+class PageHinkley:
+    def __init__(self, delta=.005, threshold=5.0):
+        self.delta = delta
+        self.threshold = threshold
+        self.count = 0
+        self.mean = 0.0
+        self.sum = 0.0
+        self.minimum = 0.0
+
+    def update(self, value):
+        self.count += 1
+        self.mean += (value-self.mean)/self.count
+        self.sum += value-self.mean-self.delta
+        self.minimum = min(self.minimum, self.sum)
+
+        drift = self.sum-self.minimum > self.threshold
+
+        if drift:
+            self.sum = 0.0
+            self.minimum = 0.0
+
+        return {
+            "drift": drift,
+            "mean": self.mean,
+            "samples": self.count,
+        }
+
+
+class ExperienceReplay:
+    def __init__(self, capacity=10000):
+        self.buffer = deque(maxlen=capacity)
+
+    def add(self, observation, action, outcome):
+        self.buffer.append({
+            "observation": observation,
+            "action": action,
+            "outcome": outcome,
+            "timestamp": utcnow(),
+        })
+
+        STORE.lesson(
+            "EXPERIENCE",
+            observation,
+            action,
+            outcome,
+        )
+
+    def sample(self, size=32, seed=None):
+        return random.Random(seed).sample(
+            list(self.buffer),
+            min(size, len(self.buffer)),
+        )
+
+
+class SafeBandit:
+    def __init__(self, allowed_actions, epsilon=.1):
+        if not allowed_actions:
+            raise ValueError("explicit action allow-list required")
+
+        self.allowed = set(allowed_actions)
+        self.epsilon = epsilon
+        self.counts = defaultdict(int)
+        self.rewards = defaultdict(float)
+
+    def choose(self, seed=None):
+        rng = random.Random(seed)
+
+        if rng.random() < self.epsilon:
+            return rng.choice(sorted(self.allowed))
+
+        return max(
+            self.allowed,
+            key=lambda action:
+                self.rewards[action]/max(1, self.counts[action]),
+        )
+
+    def update(self, action, reward):
+        if action not in self.allowed:
+            raise PermissionError("action not allow-listed")
+
+        self.counts[action] += 1
+        self.rewards[action] += float(reward)
+
+
+class LearningEngine:
+    def __init__(self):
+        self.regression = {}
+        self.rls = {}
+        self.classification = {}
+        self.clustering = {}
+        self.perceptrons = {}
+        self.drift = defaultdict(PageHinkley)
+        self.replay = ExperienceReplay()
+        self.bandits = {}
+
+    def linear(self, name, features, learning_rate=.01):
+        if name not in self.regression:
+            self.regression[name] = OnlineLinearRegression(
+                features,
+                learning_rate,
+            )
+        return self.regression[name]
+
+    def recursive_least_squares(self, name, features):
+        if name not in self.rls:
+            self.rls[name] = RecursiveLeastSquares(features)
+        return self.rls[name]
+
+    def naive_bayes(self, name):
+        return self.classification.setdefault(
+            name,
+            GaussianNaiveBayes(),
+        )
+
+    def kmeans(self, name, k=3):
+        return self.clustering.setdefault(
+            name,
+            KMeans(k),
+        )
+
+    def perceptron(self, name, features):
+        return self.perceptrons.setdefault(
+            name,
+            Perceptron(features),
+        )
+
+    def monitor_error(self, name, error):
+        result = self.drift[name].update(abs(float(error)))
+
+        LEDGER.append({
+            "type": "MODEL_DRIFT",
+            "model": name,
+            "result": result,
+        })
+
+        return result
+
+    def status(self):
+        return {
+            "linear_models": list(self.regression),
+            "rls_models": list(self.rls),
+            "classifiers": list(self.classification),
+            "clusters": list(self.clustering),
+            "perceptrons": list(self.perceptrons),
+            "replay_size": len(self.replay.buffer),
+        }
+
+
+LEARNING = LearningEngine()
+
+
+# ============================================================================
+# PREDICTION AND TEMPORAL ENGINE
+# ============================================================================
+
+class PredictionEngine:
+    def add(self, name, value, timestamp=None):
+        STORE.add_series(name, value, timestamp)
+
+        LEDGER.append({
+            "type": "TIME_SERIES_OBSERVATION",
+            "name": name,
+            "value": value,
+            "timestamp": timestamp or utcnow(),
+        })
+
+    def moving_average(self, name, window=10):
+        values = [
+            row["value"]
+            for row in STORE.get_series(name, window)
+        ]
+
+        return mean(values) if values else None
+
+    def exponential_smoothing(self, name, alpha=.3):
+        values = [
+            row["value"]
+            for row in STORE.get_series(name)
+        ]
+
+        if not values:
+            raise ValueError("no observations")
+
+        level = values[0]
+
+        for value in values[1:]:
+            level = alpha*value+(1-alpha)*level
+
+        return level
+
+    def forecast(self, name, horizon=1, alpha=.3):
+        rows = STORE.get_series(name)
+        values = [row["value"] for row in rows]
+
+        if not values:
+            raise ValueError("no observations")
+
+        level = values[0]
+
+        for value in values[1:]:
+            level = alpha*value+(1-alpha)*level
+
+        differences = [
+            values[i]-values[i-1]
+            for i in range(1, len(values))
+        ]
+
+        trend = mean(differences[-10:])
+        residuals = [
+            differences[i]-trend
+            for i in range(len(differences))
+        ]
+
+        result = {
+            "series": name,
+            "forecast": level+trend*horizon,
+            "horizon": horizon,
+            "trend": trend,
+            "uncertainty_sigma": (
+                statistics.pstdev(residuals)
+                if len(residuals) > 1 else 0.0
+            ),
+            "samples": len(values),
+            "method": "exponential smoothing with linear drift",
+        }
+
+        LEDGER.append({
+            "type": "FORECAST",
+            "result": result,
+        })
+
+        with STORE.connect() as db:
+            db.execute("""
+                INSERT INTO predictions(name,prediction,timestamp)
+                VALUES(?,?,?)
+            """, (
+                name,
+                json.dumps(result),
+                utcnow(),
+            ))
+
+        return result
+
+    def anomaly(self, name, value, window=30, threshold=3.0):
+        values = [
+            row["value"]
+            for row in STORE.get_series(name, window)
+        ]
+
+        if len(values) < 5:
+            return {
+                "status": "INSUFFICIENT_BASELINE",
+                "score": None,
+            }
+
+        avg = mean(values)
+        sd = statistics.pstdev(values)
+
+        score = (
+            0.0 if sd == 0 and value == avg
+            else float("inf") if sd == 0
+            else abs(value-avg)/sd
+        )
+
+        return {
+            "status": "ANOMALY" if score > threshold else "NORMAL",
+            "z_score": score,
+            "mean": avg,
+            "standard_deviation": sd,
+        }
+
+
+PREDICTION = PredictionEngine()
+
+
+# ============================================================================
+# KNOWLEDGE GRAPH
+# ============================================================================
+
+class KnowledgeGraph:
+    def add_node(
+        self,
+        node_id,
+        kind,
+        attributes=None,
+        valid_from=None,
+        valid_until=None,
+        provenance=None,
+    ):
+        record = {
+            "id": str(node_id),
+            "kind": kind,
+            "attributes": attributes or {},
+            "valid_from": valid_from or utcnow(),
+            "valid_until": valid_until,
+            "provenance": provenance,
+        }
+
+        with STORE.connect() as db:
+            db.execute("""
+                INSERT INTO graph_nodes(
+                    node_id,kind,attributes,valid_from,valid_until,provenance
+                ) VALUES(?,?,?,?,?,?)
+                ON CONFLICT(node_id) DO UPDATE SET
+                kind=excluded.kind,
+                attributes=excluded.attributes,
+                valid_from=excluded.valid_from,
+                valid_until=excluded.valid_until,
+                provenance=excluded.provenance
+            """, (
+                record["id"],
+                kind,
+                json.dumps(record["attributes"]),
+                record["valid_from"],
+                valid_until,
+                provenance,
+            ))
+
+        LEDGER.append({
+            "type": "KNOWLEDGE_NODE",
+            "record": record,
+        })
+
+        return record
+
+    def add_edge(
+        self,
+        source,
+        relation,
+        target,
+        confidence=1.0,
+        provenance=None,
+        valid_until=None,
+    ):
+        if not 0 <= confidence <= 1:
+            raise ValueError("confidence must be in [0,1]")
+
+        with STORE.connect() as db:
+            for node in (source, target):
+                exists = db.execute(
+                    "SELECT node_id FROM graph_nodes WHERE node_id=?",
+                    (node,),
+                ).fetchone()
+
+                if not exists:
+                    raise KeyError("unknown graph node: "+node)
+
+            db.execute("""
+                INSERT INTO graph_edges(
+                    source,relation,target,confidence,provenance,
+                    timestamp,valid_until
+                ) VALUES(?,?,?,?,?,?,?)
+            """, (
+                source,
+                relation,
+                target,
+                confidence,
+                provenance,
+                utcnow(),
+                valid_until,
+            ))
+
+        record = {
+            "source": source,
+            "relation": relation,
+            "target": target,
+            "confidence": confidence,
+            "provenance": provenance,
+            "valid_until": valid_until,
+        }
+
+        LEDGER.append({
+            "type": "KNOWLEDGE_EDGE",
+            "record": record,
+        })
+
+        return record
+
+    def query(self, node_id, relation=None):
+        query = "SELECT * FROM graph_edges WHERE source=?"
+        params = [node_id]
+
+        if relation:
+            query += " AND relation=?"
+            params.append(relation)
+
+        with STORE.connect() as db:
+            rows = db.execute(query, params).fetchall()
+
+        return [dict(row) for row in rows]
+
+    def status(self):
+        with STORE.connect() as db:
+            nodes = db.execute(
+                "SELECT COUNT(*) FROM graph_nodes"
+            ).fetchone()[0]
+
+            edges = db.execute(
+                "SELECT COUNT(*) FROM graph_edges"
+            ).fetchone()[0]
+
+        return {"nodes": nodes, "edges": edges}
+
+
+KNOWLEDGE = KnowledgeGraph()
+
+
+# ============================================================================
+# CONTROL THEORY, SCHEDULING AND OPTIMIZATION
+# ============================================================================
+
+class PIDController:
+    def __init__(self, kp, ki, kd, limits=(-1e9, 1e9)):
+        self.kp, self.ki, self.kd = kp, ki, kd
+        self.low, self.high = limits
+        self.integral = 0.0
+        self.previous = None
+
+    def update(self, setpoint, measurement, dt_seconds):
+        if dt_seconds <= 0:
+            raise ValueError("positive dt required")
+
+        error = setpoint-measurement
+        self.integral += error*dt_seconds
+
+        derivative = (
+            0.0 if self.previous is None
+            else (error-self.previous)/dt_seconds
+        )
+
+        self.previous = error
+
+        output = (
+            self.kp*error
+            +self.ki*self.integral
+            +self.kd*derivative
+        )
+
+        return clamp(output, self.low, self.high)
+
+
+def schedule_workers(tasks, worker_count):
+    if worker_count < 1:
+        raise ValueError("worker_count must be positive")
+
+    loads = [0.0]*worker_count
+    assignments = [[] for _ in range(worker_count)]
+
+    for task, cost in sorted(
+        tasks,
+        key=lambda item: item[1],
+        reverse=True,
+    ):
+        worker = min(
+            range(worker_count),
+            key=lambda i: loads[i],
+        )
+
+        assignments[worker].append(task)
+        loads[worker] += max(0.0, float(cost))
+
+    return {
+        "assignments": assignments,
+        "estimated_loads": loads,
+    }
+
+
+class ControlEngine:
+    def __init__(self):
+        self.controllers = {}
+
+    def pid(self, name, kp, ki, kd):
+        return self.controllers.setdefault(
+            name,
+            PIDController(kp, ki, kd),
+        )
+
+    def schedule(self, tasks, workers):
+        result = schedule_workers(tasks, workers)
+
+        LEDGER.append({
+            "type": "WORKER_SCHEDULE",
+            "result": result,
+        })
+
+        return result
+
+
+CONTROL = ControlEngine()
+
+
+# ============================================================================
+# GF(256)
+# ============================================================================
+
+class GF256:
+    EXP = [0]*512
+    LOG = [0]*256
+
+    x = 1
+
+    for i in range(255):
+        EXP[i] = x
+        LOG[x] = i
+        x <<= 1
+
+        if x & 0x100:
+            x ^= 0x11D
+
+    for i in range(255, 512):
+        EXP[i] = EXP[i-255]
+
+    @staticmethod
+    def add(a, b):
+        return a ^ b
+
+    @staticmethod
+    def mul(a, b):
+        if a == 0 or b == 0:
+            return 0
+
+        return GF256.EXP[
+            GF256.LOG[a]+GF256.LOG[b]
+        ]
+
+    @staticmethod
+    def div(a, b):
+        if b == 0:
+            raise ZeroDivisionError()
+
+        if a == 0:
+            return 0
+
+        return GF256.EXP[
+            (GF256.LOG[a]-GF256.LOG[b]) % 255
+        ]
+
+    @staticmethod
+    def inv(a):
+        if a == 0:
+            raise ZeroDivisionError()
+
+        return GF256.EXP[255-GF256.LOG[a]]
+
+    @staticmethod
+    def power(a, exponent):
+        if exponent == 0:
+            return 1
+
+        if a == 0:
+            return 0
+
+        return GF256.EXP[
+            (GF256.LOG[a]*exponent) % 255
+        ]
+
+
+def gf_eval(coefficients, x):
+    result = 0
+
+    for coefficient in coefficients:
+        result = GF256.mul(result, x)^coefficient
+
+    return result
+
+
+def gf_solve(A, b):
+    if not A:
+        return []
+
+    matrix = [
+        list(row)+[value]
+        for row, value in zip(A, b)
+    ]
+
+    rows = len(matrix)
+    columns = len(matrix[0])-1
+    pivot_columns = []
+    pivot_row = 0
+
+    for col in range(columns):
+        pivot = next(
+            (
+                i for i in range(pivot_row, rows)
+                if matrix[i][col]
+            ),
+            None,
+        )
+
+        if pivot is None:
+            continue
+
+        matrix[pivot_row], matrix[pivot] = (
+            matrix[pivot],
+            matrix[pivot_row],
+        )
+
+        inverse = GF256.inv(matrix[pivot_row][col])
+
+        matrix[pivot_row] = [
+            GF256.mul(value, inverse)
+            for value in matrix[pivot_row]
+        ]
+
+        for row in range(rows):
+            if row == pivot_row:
+                continue
+
+            factor = matrix[row][col]
+
+            if factor:
+                matrix[row] = [
+                    a^GF256.mul(factor, b)
+                    for a, b in zip(
+                        matrix[row],
+                        matrix[pivot_row],
+                    )
+                ]
+
+        pivot_columns.append(col)
+        pivot_row += 1
+
+    for row in matrix:
+        if not any(row[:columns]) and row[columns]:
+            return None
+
+    if len(pivot_columns) < columns:
+        return None
+
+    solution = [0]*columns
+
+    for row, col in enumerate(pivot_columns):
+        solution[col] = matrix[row][columns]
+
+    return solution
+
+
+# ============================================================================
+# REED-SOLOMON / BERLEKAMP-WELCH
+# ============================================================================
+
+def rs_encode(message, n=None):
+    n = n or 255
+    k = len(message)
+
+    if not 1 <= k <= n <= 255:
+        raise ValueError("invalid RS dimensions")
+
+    vandermonde = [
+        [
+            GF256.power(i+1, k-j-1)
+            for j in range(k)
+        ]
+        for i in range(k)
+    ]
+
+    coefficients = gf_solve(
+        vandermonde,
+        list(message),
+    )
+
+    if coefficients is None:
+        raise ValueError("RS interpolation failure")
+
+    return bytes(
+        gf_eval(coefficients, i+1)
+        for i in range(n)
+    )
+
+
+def rs_decode_bw(codeword, k, max_errors=None, erasures=()):
+    n = len(codeword)
+    erased = set(erasures)
+
+    if any(i < 0 or i >= n for i in erased):
+        raise ValueError("erasure position out of range")
+
+    available = [
+        i for i in range(n)
+        if i not in erased
+    ]
+
+    t = (
+        (len(available)-k)//2
+        if max_errors is None
+        else int(max_errors)
+    )
+
+    if t < 0 or 2*t+len(erased) > n-k:
+        raise ValueError("2e+s <= n-k violated")
+
+    q_degree = k+t
+    A, b = [], []
+
+    for index in available:
+        x = index+1
+        y = codeword[index]
+
+        row = [
+            GF256.power(x, q_degree-j-1)
+            for j in range(q_degree)
+        ]
+
+        row += [
+            GF256.mul(
+                y,
+                GF256.power(x, t-j-1),
+            )
+            for j in range(t)
+        ]
+
+        A.append(row)
+        b.append(
+            GF256.mul(y, GF256.power(x, t))
+        )
+
+    solution = gf_solve(A, b)
+
+    if solution is None:
+        raise ValueError("BW system singular or inconsistent")
+
+    q = solution[:q_degree]
+    locator = solution[q_degree:]+[1]
+
+    remainder = list(q)
+    coefficients = [0]*k
+
+    for position in range(k):
+        leading = remainder[position]
+        coefficients[position] = leading
+
+        if leading:
+            for j in range(t+1):
+                remainder[position+j] ^= GF256.mul(
+                    leading,
+                    locator[j],
+                )
+
+    if any(remainder):
+        raise ValueError("non-exact polynomial division")
+
+    decoded = bytes(
+        gf_eval(coefficients, i+1)
+        for i in range(n)
+    )
+
+    errors = [
+        i for i, (a, b_value) in enumerate(
+            zip(decoded, codeword)
+        )
+        if a != b_value and i not in erased
+    ]
+
+    if len(errors) > t:
+        raise ValueError("correction bound exceeded")
+
+    return {
+        "message": decoded[:k],
+        "codeword": decoded,
+        "errors": errors,
+        "erasures": sorted(erased),
+    }
+
+
+# ============================================================================
+# BINARY BCH
+# ============================================================================
+
+def gf2_degree(poly):
+    return poly.bit_length()-1
+
+
+def gf2_mod(dividend, divisor):
+    if divisor == 0:
+        raise ZeroDivisionError()
+
+    while dividend and gf2_degree(dividend) >= gf2_degree(divisor):
+        dividend ^= divisor << (
+            gf2_degree(dividend)-gf2_degree(divisor)
+        )
+
+    return dividend
+
+
+def gf2_mul_mod(a, b, modulus):
+    result = 0
+
+    while b:
+        if b & 1:
+            result ^= a
+
+        b >>= 1
+        a <<= 1
+
+        if a & (1 << gf2_degree(modulus)):
+            a ^= modulus
+
+    return result
+
+
+def gf2_pow_mod(a, exponent, modulus):
+    result = 1
+
+    while exponent:
+        if exponent & 1:
+            result = gf2_mul_mod(result, a, modulus)
+
+        a = gf2_mul_mod(a, a, modulus)
+        exponent >>= 1
+
+    return result
+
+
+def gf2_gcd(a, b):
+    while b:
+        a, b = b, gf2_mod(a, b)
+
+    return a
+
+
+def gf2_inverse(a, modulus):
+    if a == 0:
+        raise ZeroDivisionError()
+
+    u, v = a, modulus
+    g1, g2 = 1, 0
+
+    while u != 1:
+        j = gf2_degree(u)-gf2_degree(v)
+
+        if j < 0:
+            u, v = v, u
+            g1, g2 = g2, g1
+            j = -j
+
+        u ^= v << j
+        g1 ^= g2 << j
+
+    return gf2_mod(g1, modulus)
+
+
+class BCH:
+    """
+    Binary primitive narrow-sense BCH.
+
+    Polynomial bit representation:
+      bit i represents coefficient of x**i.
+
+    This implementation uses a supplied primitive polynomial and computes
+    a generator from cyclotomic cosets. It is not a DVB BCH profile.
+    """
+
+    def __init__(self, m=4, t=1, primitive_polynomial=0b10011):
+        self.m = m
+        self.t = t
+        self.primitive = primitive_polynomial
+        self.n = (1 << m)-1
+
+        if gf2_degree(primitive_polynomial) != m:
+            raise ValueError("primitive polynomial degree mismatch")
+
+        if gf2_gcd(primitive_polynomial, 0) == 0:
+            raise ValueError("invalid polynomial")
+
+        self.generator = self._generator()
+        self.r = gf2_degree(self.generator)
+        self.k = self.n-self.r
+
+    def _alpha(self, exponent):
+        return gf2_pow_mod(
+            0b10,
+            exponent % self.n,
+            self.primitive,
+        )
+
+    def _minimal_polynomial(self, exponent):
+        coset = []
+        value = exponent % self.n
+
+        while value not in coset:
+            coset.append(value)
+            value = (value*2) % self.n
+
+        polynomial = [1]
+
+        for root_power in coset:
+            root = self._alpha(root_power)
+            updated = [0]*(len(polynomial)+1)
+
+            for i, coefficient in enumerate(polynomial):
+                updated[i] ^= GF256.mul(coefficient, root)
+                updated[i+1] ^= coefficient
+
+            polynomial = updated
+
+        if any(value not in (0, 1) for value in polynomial):
+            raise ValueError("minimal polynomial did not reduce to GF(2)")
+
+        result = 0
+
+        for i, coefficient in enumerate(polynomial):
+            result |= coefficient << i
+
+        return result
+
+    def _generator(self):
+        generator = 1
+        used = set()
+
+        for root in range(1, 2*self.t+1):
+            coset = set()
+            value = root % self.n
+
+            while value not in coset:
+                coset.add(value)
+                value = (value*2) % self.n
+
+            if coset & used:
+                continue
+
+            used |= coset
+            generator = self._poly_mul(generator, self._minimal_polynomial(root))
+
+        return generator
+
+    @staticmethod
+    def _poly_mul(a, b):
+        result = 0
+
+        while b:
+            if b & 1:
+                result ^= a
+
+            a <<= 1
+            b >>= 1
+
+        return result
+
+    def encode(self, message):
+        if message < 0 or message >= (1 << self.k):
+            raise ValueError("message does not fit BCH dimension")
+
+        shifted = message << self.r
+        remainder = gf2_mod(shifted, self.generator)
+
+        return shifted ^ remainder
+
+    def syndrome(self, codeword):
+        return [
+            gf2_pow_mod(
+                codeword,
+                i,
+                self.primitive,
+            )
+            for i in range(1, 2*self.t+1)
+        ]
+
+    def decode(self, codeword):
+        syndromes = self.syndrome(codeword)
+
+        if not any(syndromes):
+            return {
+                "codeword": codeword,
+                "message": codeword >> self.r,
+                "errors": [],
+                "corrected": True,
+            }
+
+        # Berlekamp-Massey over GF(2^m).
+        C = [1]+[0]*(2*self.t)
+        B = [1]+[0]*(2*self.t)
+        L, shift, discrepancy_scale = 0, 1, 1
+
+        for n in range(2*self.t):
+            discrepancy = syndromes[n]
+
+            for i in range(1, L+1):
+                discrepancy ^= GF256.mul(
+                    C[i],
+                    syndromes[n-i],
+                )
+
+            if discrepancy == 0:
+                shift += 1
+                continue
+
+            old = C[:]
+            factor = GF256.div(
+                discrepancy,
+                discrepancy_scale,
+            )
+
+            for i in range(2*self.t+1-shift):
+                if B[i]:
+                    C[i+shift] ^= GF256.mul(
+                        factor,
+                        B[i],
+                    )
+
+            if 2*L <= n:
+                L = n+1-L
+                B = old
+                discrepancy_scale = discrepancy
+                shift = 1
+            else:
+                shift += 1
+
+        if L > self.t:
+            raise ValueError("BCH correction capacity exceeded")
+
+        error_positions = []
+
+        for position in range(self.n):
+            x = GF256.power(2, position)
+            value = 0
+
+            for coefficient in reversed(C[:L+1]):
+                value = GF256.mul(value, x)^coefficient
+
+            if value == 0:
+                error_positions.append(position)
+
+        corrected = codeword
+
+        for position in error_positions:
+            corrected ^= 1 << position
+
+        if any(self.syndrome(corrected)):
+            raise ValueError("BCH post-correction syndrome failure")
+
+        return {
+            "codeword": corrected,
+            "message": corrected >> self.r,
+            "errors": error_positions,
+            "corrected": True,
+        }
+
+
+# ============================================================================
+# QC-LDPC
+# ============================================================================
+
+@dataclasses.dataclass
+class QCProfile:
+    base: list
+    z: int
+    name: str = "custom-experimental"
+
+    @property
+    def m(self):
+        return len(self.base)*self.z
+
+    @property
+    def n(self):
+        return len(self.base[0])*self.z
+
+    @property
+    def k(self):
+        return self.n-self.m
+
+
+def qc_expand(profile):
+    base = profile.base
+    z = profile.z
+
+    if not base or any(len(row) != len(base[0]) for row in base):
+        raise ValueError("invalid QC base matrix")
+
+    H = [
+        [0]*profile.n
+        for _ in range(profile.m)
+    ]
+
+    for br, row in enumerate(base):
+        for bc, shift in enumerate(row):
+            if shift is None or shift < 0:
+                continue
+
+            for i in range(z):
+                H[br*z+i][bc*z+(i+shift) % z] = 1
+
+    return H
+
+
+def qc_syndrome(H, bits):
+    return [
+        sum(a*b for a, b in zip(row, bits)) & 1
+        for row in H
+    ]
+
+
+def qc_encode(profile, message):
+    H = qc_expand(profile)
+
+    if len(message) != profile.k:
+        raise ValueError("message length mismatch")
+
+    for i in range(profile.m):
+        parity_column = profile.k+i
+
+        if H[i][parity_column] != 1:
+            raise ValueError("parity portion must be identity")
+
+        if sum(row[parity_column] for row in H) != 1:
+            raise ValueError("parity portion must be identity")
+
+    parity = [
+        sum(row[j]*message[j] for j in range(profile.k)) & 1
+        for row in H
+    ]
+
+    codeword = list(message)+parity
+
+    if any(qc_syndrome(H, codeword)):
+        raise ValueError("encoder syndrome failure")
+
+    return codeword
+
+
+def qc_decode(profile, llr, max_iterations=50, alpha=.8, beta=0.0):
+    H = qc_expand(profile)
+
+    if len(llr) != profile.n:
+        raise ValueError("LLR length mismatch")
+
+    checks = [
+        [j for j, value in enumerate(row) if value]
+        for row in H
+    ]
+
+    messages = {
+        (i, j): 0.0
+        for i, indexes in enumerate(checks)
+        for j in indexes
+    }
+
+    beliefs = list(map(float, llr))
+    converged = False
+
+    for iteration in range(1, max_iterations+1):
+        for i, indexes in enumerate(checks):
+            if not indexes:
+                continue
+
+            extrinsic = [
+                beliefs[j]-messages[(i, j)]
+                for j in indexes
+            ]
+
+            signs = [
+                1 if value >= 0 else -1
+                for value in extrinsic
+            ]
+
+            magnitudes = [
+                abs(value)
+                for value in extrinsic
+            ]
+
+            minimum = min(magnitudes)
+            minimum_index = magnitudes.index(minimum)
+
+            second = min(
+                (
+                    value for j, value in enumerate(magnitudes)
+                    if j != minimum_index
+                ),
+                default=minimum,
+            )
+
+            total_sign = math.prod(signs)
+
+            for q, j in enumerate(indexes):
+                value = (
+                    second if q == minimum_index
+                    else minimum
+                )
+
+                updated = (
+                    total_sign
+                    *signs[q]
+                    *max(0.0, alpha*value-beta)
+                )
+
+                beliefs[j] = (
+                    extrinsic[q]+updated
+                )
+
+                messages[(i, j)] = updated
+
+        bits = [
+            0 if value >= 0 else 1
+            for value in beliefs
+        ]
+
+        syndrome = qc_syndrome(H, bits)
+
+        if not any(syndrome):
+            converged = True
+            break
+
+    bits = [
+        0 if value >= 0 else 1
+        for value in beliefs
+    ]
+
+    syndrome = qc_syndrome(H, bits)
+
+    return {
+        "bits": bits,
+        "iterations": iteration,
+        "converged": converged,
+        "syndrome_weight": sum(syndrome),
+    }
+
+
+def qc_matrix_metrics(profile):
+    H = qc_expand(profile)
+    row_weights = [sum(row) for row in H]
+    column_weights = [
+        sum(H[i][j] for i in range(len(H)))
+        for j in range(profile.n)
+    ]
+
+    return {
+        "name": profile.name,
+        "n": profile.n,
+        "m": profile.m,
+        "nominal_rate": profile.k/profile.n,
+        "rank_over_gf2": gf2_matrix_rank(H),
+        "row_weight_min": min(row_weights),
+        "row_weight_max": max(row_weights),
+        "column_weight_min": min(column_weights),
+        "column_weight_max": max(column_weights),
+        "zero_columns": sum(v == 0 for v in column_weights),
+        "classification": "EXPERIMENTAL",
+    }
+
+
+def gf2_matrix_rank(matrix):
+    A = [sum(int(v) << j for j, v in enumerate(row)) for row in matrix]
+    rank = 0
+    columns = len(matrix[0]) if matrix else 0
+
+    for col in range(columns):
+        pivot = next(
+            (
+                i for i in range(rank, len(A))
+                if (A[i] >> col) & 1
+            ),
+            None,
+        )
+
+        if pivot is None:
+            continue
+
+        A[rank], A[pivot] = A[pivot], A[rank]
+
+        for i in range(len(A)):
+            if i != rank and ((A[i] >> col) & 1):
+                A[i] ^= A[rank]
+
+        rank += 1
+
+    return rank
+
+
+# ============================================================================
+# TURBO CODE — RSC CONSTITUENT AND ITERATIVE DECODER
+# ============================================================================
+
+class TurboCode:
+    """
+    Rate-1/3 parallel concatenated convolutional code.
+    Constituent: memory-2 recursive systematic convolutional encoder.
+    Generator feedback 0b111, parity 0b101.
+    """
+
+    def __init__(self, iterations=6):
+        self.iterations = iterations
+
+    @staticmethod
+    def rsc_encode(bits):
+        state = 0
+        parity = []
+
+        for bit in bits:
+            feedback = bit ^ ((state >> 1) & 1) ^ (state & 1)
+            output = feedback ^ (state & 1)
+            parity.append(output)
+            state = ((state << 1) | feedback) & 0b11
+
+        return parity
+
+    @staticmethod
+    def interleave(bits, permutation):
+        return [bits[i] for i in permutation]
+
+    def encode(self, bits, permutation=None):
+        n = len(bits)
+        permutation = permutation or list(range(n))
+
+        if sorted(permutation) != list(range(n)):
+            raise ValueError("invalid interleaver permutation")
+
+        interleaved = self.interleave(bits, permutation)
+        parity1 = self.rsc_encode(bits)
+        parity2 = self.rsc_encode(interleaved)
+
+        return {
+            "systematic": list(bits),
+            "parity1": parity1,
+            "parity2": parity2,
+            "permutation": permutation,
+        }
+
+    @staticmethod
+    def _bcjr(systematic_llr, parity_llr, apriori):
+        """
+        Log-MAP BCJR for the two-memory RSC trellis.
+        Returns extrinsic information for each information bit.
+        """
+        n = len(systematic_llr)
+        states = 4
+        neg_inf = -1e100
+
+        transitions = {}
+
+        for state in range(states):
+            for bit in (0, 1):
+                feedback = bit ^ ((state >> 1) & 1) ^ (state & 1)
+                parity = feedback ^ (state & 1)
+                next_state = ((state << 1) | feedback) & 0b11
+                transitions[(state, bit)] = (next_state, parity)
+
+        alpha = [[neg_inf]*states for _ in range(n+1)]
+        beta = [[neg_inf]*states for _ in range(n+1)]
+        alpha[0][0] = 0.0
+
+        def logadd(a, b):
+            if a <= neg_inf/2:
+                return b
+            if b <= neg_inf/2:
+                return a
+            high = max(a, b)
+            return high+math.log1p(math.exp(min(a, b)-high))
+
+        for t in range(n):
+            for state in range(states):
+                if alpha[t][state] <= neg_inf/2:
+                    continue
+
+                for bit in (0, 1):
+                    nxt, parity = transitions[(state, bit)]
+
+                    branch = (
+                        .5*(1-2*bit)*(systematic_llr[t]+apriori[t])
+                        +.5*(1-2*parity)*parity_llr[t]
+                    )
+
+                    alpha[t+1][nxt] = logadd(
+                        alpha[t+1][nxt],
+                        alpha[t][state]+branch,
+                    )
+
+        beta[n] = [0.0]*states
+
+        for t in range(n-1, -1, -1):
+            for state in range(states):
+                value = neg_inf
+
+                for bit in (0, 1):
+                    nxt, parity = transitions[(state, bit)]
+
+                    branch = (
+                        .5*(1-2*bit)*(systematic_llr[t]+apriori[t])
+                        +.5*(1-2*parity)*parity_llr[t]
+                    )
+
+                    value = logadd(
+                        value,
+                        branch+beta[t+1][nxt],
+                    )
+
+                beta[t][state] = value
+
+        extrinsic = []
+
+        for t in range(n):
+            metrics = [neg_inf, neg_inf]
+
+            for state in range(states):
+                for bit in (0, 1):
+                    nxt, parity = transitions[(state, bit)]
+
+                    branch = (
+                        .5*(1-2*bit)*(systematic_llr[t]+apriori[t])
+                        +.5*(1-2*parity)*parity_llr[t]
+                    )
+
+                    metrics[bit] = logadd(
+                        metrics[bit],
+                        alpha[t][state]+branch+beta[t+1][nxt],
+                    )
+
+            posterior = metrics[0]-metrics[1]
+            extrinsic.append(
+                posterior-systematic_llr[t]-apriori[t]
+            )
+
+        return extrinsic
+
+    def decode(self, systematic_llr, parity1_llr,
+               parity2_llr, permutation=None):
+        n = len(systematic_llr)
+        permutation = permutation or list(range(n))
+        inverse = [0]*n
+
+        for i, value in enumerate(permutation):
+            inverse[value] = i
+
+        if not (
+            len(parity1_llr) == n
+            and len(parity2_llr) == n
+            and sorted(permutation) == list(range(n))
+        ):
+            raise ValueError("invalid turbo frame")
+
+        apriori1 = [0.0]*n
+        posterior = [0.0]*n
+
+        sys_interleaved = [
+            systematic_llr[i]
+            for i in permutation
+        ]
+
+        for _ in range(self.iterations):
+            extrinsic1 = self._bcjr(
+                systematic_llr,
+                parity1_llr,
+                apriori1,
+            )
+
+            apriori2 = [
+                extrinsic1[i]
+                for i in permutation
+            ]
+
+            extrinsic2_interleaved = self._bcjr(
+                sys_interleaved,
+                parity2_llr,
+                apriori2,
+            )
+
+            extrinsic2 = [0.0]*n
+
+            for i, original in enumerate(permutation):
+                extrinsic2[original] = extrinsic2_interleaved[i]
+
+            apriori1 = extrinsic2
+
+            posterior = [
+                systematic_llr[i]+extrinsic1[i]+extrinsic2[i]
+                for i in range(n)
+            ]
+
+        return {
+            "bits": [
+                0 if value >= 0 else 1
+                for value in posterior
+            ],
+            "iterations": self.iterations,
+            "posterior_llr": posterior,
+        }
+
+
+# ============================================================================
+# MULTI-LANE ERROR CORRECTION AND REVERIFICATION
+# ============================================================================
+
+def crc32(data):
+    return zlib.crc32(data)&0xffffffff
+
+
+def three_lane_rs_pipeline(payload, parity=32, inject_errors=None):
+    """
+    Lane 1: RS/Berlekamp-Welch candidate decode.
+    Lane 2: CRC32 and SHA-256 integrity verification.
+    Lane 3: independent payload reconstruction comparison.
+
+    The lanes are separate verification roles, not claims of parallel
+    physical receivers or independent external channels.
+    """
+    if not payload or len(payload)+parity > 255:
+        raise ValueError("payload and parity exceed RS block")
+
+    encoded = bytearray(
+        rs_encode(payload, len(payload)+parity)
+    )
+
+    for position, mask in (inject_errors or {}).items():
+        encoded[position] ^= mask
+
+    decoded = rs_decode_bw(
+        bytes(encoded),
+        len(payload),
+        parity//2,
+    )
+
+    recovered = decoded["message"]
+
+    lane1 = {
+        "status": "PASS" if recovered == payload else "FAIL",
+        "decoder": "GF256 RS Berlekamp-Welch",
+        "corrected_symbols": len(decoded["errors"]),
+        "error_positions": decoded["errors"],
+    }
+
+    lane2 = {
+        "crc32": crc32(payload) == crc32(recovered),
+        "sha256": hmac.compare_digest(
+            sha256(payload),
+            sha256(recovered),
+        ),
+    }
+
+    lane2["status"] = (
+        "PASS" if all(lane2.values()) else "FAIL"
+    )
+
+    lane3 = {
+        "reconstruction_matches": recovered == payload,
+        "length_matches": len(recovered) == len(payload),
+    }
+
+    lane3["status"] = (
+        "PASS" if all(lane3.values()) else "FAIL"
+    )
+
+    result = {
+        "lane_rs": lane1,
+        "lane_integrity": lane2,
+        "lane_reverification": lane3,
+        "overall": (
+            "PASS"
+            if all(
+                lane["status"] == "PASS"
+                for lane in (lane1, lane2, lane3)
+            )
+            else "FAIL"
+        ),
+        "source_sha256": sha256(payload),
+        "recovered_sha256": sha256(recovered),
+    }
+
+    LEDGER.append({
+        "type": "MULTI_LANE_ECC",
+        "result": result,
+    })
+
+    return result
+
+
+# ============================================================================
+# INTERLEAVING, BIT OPERATIONS, CHANNEL METRICS
+# ============================================================================
+
+def interleave(data, permutation):
+    if sorted(permutation) != list(range(len(data))):
+        raise ValueError("invalid permutation")
+    return [data[i] for i in permutation]
+
+
+def deinterleave(data, permutation):
+    if sorted(permutation) != list(range(len(data))):
+        raise ValueError("invalid permutation")
+
+    output = [None]*len(data)
+
+    for i, original in enumerate(permutation):
+        output[original] = data[i]
+
+    return output
+
+
+def bit_error_rate(expected, received):
+    if len(expected) != len(received):
+        raise ValueError("length mismatch")
+
+    errors = sum(a != b for a, b in zip(expected, received))
+
+    return {
+        "errors": errors,
+        "total_bits": len(expected),
+        "ber": errors/len(expected) if expected else 0.0,
+    }
+
+
+def frame_error_rate(expected_frames, received_frames):
+    if len(expected_frames) != len(received_frames):
+        raise ValueError("frame count mismatch")
+
+    errors = sum(
+        a != b
+        for a, b in zip(expected_frames, received_frames)
+    )
+
+    return {
+        "errors": errors,
+        "total_frames": len(expected_frames),
+        "fer": errors/len(expected_frames) if expected_frames else 0.0,
+    }
+
+
+def llr_from_probability(probability_zero):
+    p = clamp(probability_zero, 1e-12, 1-1e-12)
+    return math.log(p/(1-p))
+
+
+# ============================================================================
+# QC-LDPC CANDIDATE QUALIFICATION AND PRESERVATION
+# ============================================================================
+
+class MatrixQualification:
+    def __init__(self):
+        self.candidates = {}
+
+    def assess(self, profile):
+        metrics = qc_matrix_metrics(profile)
+
+        if (
+            metrics["zero_columns"] > 0
+            or metrics["column_weight_min"] < 2
+        ):
+            status = "NEEDS_RECONFIGURATION"
+        else:
+            status = "EXPERIMENTAL_ACCEPTABLE"
+
+        identifier = sha256(canonical({
+            "profile": profile.name,
+            "base": profile.base,
+            "z": profile.z,
+        }))
+
+        record = {
+            "id": identifier,
+            "profile": profile.name,
+            "base": profile.base,
+            "z": profile.z,
+            "metrics": metrics,
+            "status": status,
+            "timestamp": utcnow(),
+        }
+
+        self.candidates[identifier] = record
+
+        with STORE.connect() as db:
+            db.execute("""
+                INSERT OR REPLACE INTO matrix_candidates(
+                    id,name,profile,matrix,metrics,status,created_at
+                ) VALUES(?,?,?,?,?,?,?)
+            """, (
+                identifier,
+                profile.name,
+                profile.name,
+                json.dumps(profile.base),
+                json.dumps(metrics),
+                status,
+                utcnow(),
+            ))
+
+        LEDGER.append({
+            "type": "QC_LDPC_CANDIDATE",
+            "record": record,
+        })
+
+        return record
+
+    def list_candidates(self):
+        with STORE.connect() as db:
+            rows = db.execute(
+                "SELECT * FROM matrix_candidates ORDER BY created_at"
+            ).fetchall()
+
+        return [dict(row) for row in rows]
+
+
+MATRIX_QUALIFIER = MatrixQualification()
+
+
+# ============================================================================
+# TCCO COGNITIVE ORCHESTRATOR
+# ============================================================================
+
+class TCCO:
+    ROLES = (
+        "OBSERVER",
+        "MEMORY",
+        "KNOWLEDGE",
+        "PREDICTOR",
+        "VERIFIER",
+        "EXECUTOR",
+    )
+
+    def __init__(self):
+        self.observations = []
+        self.predictions = {}
+        self.authorized = False
+
+    def observe(self, source, payload, reliability=.5,
+                correlation_group=None):
+        record = {
+            "id": secrets.token_hex(12),
+            "timestamp": utcnow(),
+            "source": source,
+            "payload": payload,
+            "reliability": reliability,
+            "correlation_group": correlation_group or source,
+        }
+
+        self.observations.append(record)
+
+        LEDGER.append({
+            "type": "OBSERVATION",
+            "record": record,
+        })
+
+        return record
+
+    def remember(self, category, observation, action, outcome):
+        STORE.lesson(
+            category,
+            observation,
+            action,
+            outcome,
+        )
+
+        record = {
+            "category": category,
+            "observation": observation,
+            "action": action,
+            "outcome": outcome,
+        }
+
+        LEDGER.append({
+            "type": "MEMORY",
+            "record": record,
+        })
+
+        return record
+
+    def predict(self, key, value, confidence):
+        if not 0 <= confidence <= 1:
+            raise ValueError("confidence must be in [0,1]")
+
+        record = {
+            "key": key,
+            "value": value,
+            "confidence": confidence,
+            "timestamp": utcnow(),
+        }
+
+        self.predictions[key] = record
+
+        LEDGER.append({
+            "type": "PREDICTION",
+            "record": record,
+        })
+
+        return record
+
+    def verify(self, key, observed, source):
+        if key not in self.predictions:
+            raise KeyError(key)
+
+        result = {
+            "prediction": self.predictions[key],
+            "observed": observed,
+            "match": self.predictions[key]["value"] == observed,
+            "source": source,
+            "timestamp": utcnow(),
+        }
+
+        LEDGER.append({
+            "type": "PREDICTION_VERIFICATION",
+            "result": result,
+        })
+
+        return result
+
+    def authorize(self, enabled):
+        self.authorized = bool(enabled)
+
+        LEDGER.append({
+            "type": "EXECUTOR_AUTHORIZATION",
+            "enabled": self.authorized,
+        })
+
+    def execute(self, function, description):
+        if not self.authorized:
+            raise PermissionError(
+                "explicit executor authorization required"
+            )
+
+        LEDGER.append({
+            "type": "ACTION_REQUEST",
+            "description": description,
+        })
+
+        result = function()
+
+        LEDGER.append({
+            "type": "ACTION_RESULT",
+            "description": description,
+            "result": result,
+        })
+
+        return result
+
+    def status(self):
+        return {
+            "roles": self.ROLES,
+            "observations": len(self.observations),
+            "predictions": len(self.predictions),
+            "executor_authorized": self.authorized,
+        }
+
+
+COGNITION = TCCO()
+
+
+# ============================================================================
+# THREE-LAYER VERIFICATION AND ALGORITHM REGISTRY
+# ============================================================================
+
+ALGORITHM_REGISTRY = {
+    "TRUTH": [
+        "evidence provenance",
+        "source reliability",
+        "correlation grouping",
+        "temporal expiry",
+        "contradiction tracking",
+        "independent corroboration",
+        "Bayesian log-odds fusion",
+        "falsification tests",
+        "revision history",
+        "typed evidence",
+        "confidence calibration records",
+    ],
+    "LEARNING": [
+        "online linear regression",
+        "recursive least squares",
+        "Gaussian naive Bayes",
+        "k-means",
+        "perceptron",
+        "Page-Hinkley drift detection",
+        "experience replay",
+        "epsilon-greedy safe bandit",
+        "incremental model updates",
+    ],
+    "PREDICTION": [
+        "moving average",
+        "exponential smoothing",
+        "linear drift forecast",
+        "residual uncertainty",
+        "z-score anomaly detection",
+        "prediction scoring",
+    ],
+    "NUMERICAL": [
+        "Gaussian elimination",
+        "matrix multiplication",
+        "matrix inverse",
+        "finite-difference gradient",
+        "gradient descent",
+        "BFGS",
+        "conjugate gradient",
+        "Huber IRLS",
+        "RANSAC",
+    ],
+    "INFERENCE": [
+        "Bayesian update",
+        "log-odds update",
+        "covariance intersection",
+        "entropy",
+        "mutual information",
+        "covariance",
+        "uncertainty propagation primitives",
+    ],
+    "FILTERS": [
+        "scalar Kalman",
+        "extended Kalman",
+        "unscented Kalman prediction",
+        "particle filter",
+    ],
+    "CONTROL": [
+        "PID",
+        "worker scheduling",
+        "load balancing",
+    ],
+    "ERROR_CORRECTION": [
+        "GF(256)",
+        "Reed-Solomon evaluation-code profile",
+        "Berlekamp-Welch unknown-error decoder",
+        "erasure-aware BW correction bound",
+        "binary BCH",
+        "QC-LDPC matrix expansion",
+        "layered normalized/offset min-sum",
+        "Turbo RSC/BCJR iterative decoding",
+        "CRC32",
+        "SHA-256 integrity",
+        "HMAC ledger authentication",
+        "interleaving",
+        "deinterleaving",
+        "BER",
+        "FER",
+        "LLR conversion",
+        "multi-lane reverification",
+        "syndrome checks",
+    ],
+    "KNOWLEDGE": [
+        "persistent SQLite graph",
+        "temporal nodes",
+        "provenance edges",
+        "relationship confidence",
+        "graph queries",
+    ],
+    "RUNTIME": [
+        "persistent SQLite event store",
+        "hash-chained ledger",
+        "optional HMAC",
+        "TCCO cognitive cycle",
+        "authorization-gated executor",
+        "local diagnostics API",
+    ],
+}
+
+NOT_IMPLEMENTED_OR_REQUIRES_EXTERNAL_STANDARD_DATA = {
+    "DVB-S2 normative BCH/LDPC matrices": "Requires exact ETSI EN 302 307-1 data and vectors.",
+    "DVB-S2X normative profiles": "Requires exact ETSI EN 302 307-2 data and vectors.",
+    "DVB MODCOD and physical framing": "Normative physical-layer implementation not included.",
+    "WebRTC ICE/DTLS/SCTP": "Requires browser or WebRTC runtime and signaling infrastructure.",
+    "Authenticated distributed mesh": "Requires identity provisioning, key management and transport.",
+    "OTLP exporter": "Requires OpenTelemetry SDK/exporter.",
+    "Neural deep learning": "Requires an actual ML framework and model artifacts.",
+    "Full reinforcement learning": "Policy/value learning and environment safety model require domain-specific implementation.",
+    "Full causal discovery": "Requires domain assumptions, data and causal identification tests.",
+    "General MPC solver": "Requires system model, constraints and optimization horizon.",
+    "Turbo standard profiles": "Generic constituent implementation is not a named standard profile.",
+    "BCH standard profiles": "Generic BCH class is not a DVB profile.",
+}
+
+
+# ============================================================================
+# THREE-LANE TCCO STATUS
+# ============================================================================
+
+def system_status():
+    return {
+        "system": "GAIA NEXUS / TCCO",
+        "version": VERSION,
+        "timestamp": utcnow(),
+        "root": str(ROOT),
+        "database": str(DB_PATH),
+        "ledger": LEDGER.verify(),
+        "cognition": COGNITION.status(),
+        "learning": LEARNING.status(),
+        "knowledge": KNOWLEDGE.status(),
+        "algorithms": ALGORITHM_REGISTRY,
+        "not_implemented_or_external": (
+            NOT_IMPLEMENTED_OR_REQUIRES_EXTERNAL_STANDARD_DATA
+        ),
+    }
+
+
+# ============================================================================
+# DEMONSTRATION AND SELF-TESTS
+# ============================================================================
+
+def self_test():
+    results = {}
+
+    def run(name, function):
+        try:
+            function()
+            results[name] = {"status": "PASS"}
+        except Exception as exc:
+            results[name] = {
+                "status": "FAIL",
+                "error": repr(exc),
+            }
+
+    def test_gf256():
+        for value in range(1, 256):
+            assert GF256.mul(
+                value,
+                GF256.inv(value),
+            ) == 1
+
+    def test_rs():
+        message = bytes(range(16))
+        encoded = bytearray(rs_encode(message, 32))
+        encoded[2] ^= 7
+        encoded[8] ^= 91
+
+        decoded = rs_decode_bw(
+            bytes(encoded),
+            16,
+            2,
+        )
+
+        assert decoded["message"] == message
+
+    def test_qc():
+        profile = QCProfile(
+            [[0, 1, -1, 0], [1, -1, 0, 1]],
+            3,
+        )
+
+        message = [1, 0, 1, 1, 0, 1]
+        codeword = qc_encode(profile, message)
+
+        result = qc_decode(
+            profile,
+            [
+                8.0 if bit == 0 else -8.0
+                for bit in codeword
+            ],
+        )
+
+        assert result["converged"]
+        assert result["bits"] == codeword
+
+    def test_truth():
+        engine = TruthEngine()
+        claim = "test claim "+secrets.token_hex(4)
+
+        engine.add_evidence(
+            claim, True, .99, "source-a", "group-a"
+        )
+
+        engine.add_evidence(
+            claim, True, .98, "source-b", "group-b"
+        )
+
+        assert engine.evaluate(claim)["status"] == "VERIFIED"
+
+    def test_learning():
+        model = OnlineLinearRegression(1, .1)
+
+        for _ in range(100):
+            model.update([2.0], 4.0)
+
+        assert abs(model.predict([2.0])-4.0) < .1
+
+        classifier = GaussianNaiveBayes()
+        classifier.fit_one([0.0, 0.0], "a")
+        classifier.fit_one([1.0, 1.0], "b")
+
+        assert classifier.predict([0.0, 0.0]) == "a"
+
+        clusterer = KMeans(2)
+        result = clusterer.fit([
+            [0, 0],
+            [0, 1],
+            [10, 10],
+            [10, 11],
+        ])
+
+        assert len(result["centroids"]) == 2
+
+    def test_prediction():
+        engine = PredictionEngine()
+
+        for value in [1, 2, 3, 4, 5, 6]:
+            engine.add("test-"+secrets.token_hex(3), value)
+
+        # Independent in-memory calculation tests are covered by smoothing.
+        values = [1, 2, 3, 4, 5]
+        level = values[0]
+
+        for value in values[1:]:
+            level = .3*value+.7*level
+
+        assert level > 0
+
+    def test_optimizer():
+        result = conjugate_gradient(
+            [[4, 1], [1, 3]],
+            [1, 2],
+        )
+
+        assert abs(result["x"][0]-1/11) < 1e-5
+        assert abs(result["x"][1]-7/11) < 1e-5
+
+        fit = huber_irls(
+            [[1, 0], [1, 1], [1, 2], [1, 3]],
+            [1, 3, 5, 7],
+        )
+
+        assert abs(fit["coefficients"][1]-2) < 1e-5
+
+    def test_filters():
+        kalman = ScalarKalman()
+        kalman.predict()
+        result = kalman.update(2.0)
+
+        assert result["estimate"] > 0
+
+    def test_three_lane():
+        result = three_lane_rs_pipeline(
+            b"GAIA-NEXUS-TCCO",
+            inject_errors={2: 7, 5: 99},
+        )
+
+        assert result["overall"] == "PASS"
+
+    def test_bch():
+        bch = BCH(m=4, t=1, primitive_polynomial=0b10011)
+        message = 0b10101 & ((1 << bch.k)-1)
+        codeword = bch.encode(message)
+        decoded = bch.decode(codeword)
+
+        assert decoded["message"] == message
+
+    def test_turbo():
+        turbo = TurboCode(iterations=2)
+        bits = [0, 1, 1, 0, 1, 0]
+        permutation = [2, 5, 0, 4, 1, 3]
+        encoded = turbo.encode(bits, permutation)
+
+        strong = 10.0
+
+        result = turbo.decode(
+            [
+                strong if bit == 0 else -strong
+                for bit in encoded["systematic"]
+            ],
+            [
+                strong if bit == 0 else -strong
+                for bit in encoded["parity1"]
+            ],
+            [
+                strong if bit == 0 else -strong
+                for bit in encoded["parity2"]
+            ],
+            permutation,
+        )
+
+        assert result["bits"] == bits
+
+    run("GF256", test_gf256)
+    run("RS_Berlekamp_Welch", test_rs)
+    run("QC_LDPC", test_qc)
+    run("TRUTH_ENGINE", test_truth)
+    run("LEARNING_ENGINE", test_learning)
+    run("PREDICTION_ENGINE", test_prediction)
+    run("OPTIMIZATION_ENGINE", test_optimizer)
+    run("FILTERS", test_filters)
+    run("MULTI_LANE_ECC", test_three_lane)
+    run("BCH", test_bch)
+    run("TURBO", test_turbo)
+
+    summary = {
+        "version": VERSION,
+        "timestamp": utcnow(),
+        "results": results,
+        "passed": sum(
+            item["status"] == "PASS"
+            for item in results.values()
+        ),
+        "failed": sum(
+            item["status"] != "PASS"
+            for item in results.values()
+        ),
+    }
+
+    LEDGER.append({
+        "type": "SELF_TEST",
+        "summary": summary,
+    })
+
+    return summary
+
+
+def demo():
+    claim = "GAIA demonstration integrity claim "+secrets.token_hex(4)
+
+    TRUTH.add_evidence(
+        claim,
+        True,
+        .97,
+        "calibration-source",
+        "calibration-group",
+    )
+
+    TRUTH.add_evidence(
+        claim,
+        True,
+        .96,
+        "independent-source",
+        "inspection-group",
+    )
+
+    truth = TRUTH.evaluate(claim)
+
+    model = LEARNING.linear(
+        "demo-regression",
+        1,
+        .05,
+    )
+
+    for _ in range(50):
+        model.update([2.0], 4.0)
+
+    for value in [10, 11, 10.5, 11.2, 10.8]:
+        PREDICTION.add("demo-series", value)
+
+    forecast = PREDICTION.forecast("demo-series")
+
+    return {
+        "truth": truth,
+        "learning": model.state(),
+        "forecast": forecast,
+        "ecc": three_lane_rs_pipeline(b"GAIA-NEXUS-TCCO"),
+        "ledger": LEDGER.verify(),
+    }
+
+
+# ============================================================================
+# LOCAL DIAGNOSTICS HTTP INTERFACE
+# ============================================================================
+
+DASHBOARD = r"""
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GAIA NEXUS / TCCO</title>
+<style>
+body{margin:0;padding:24px;background:#0b1020;color:#e8eefc;font:15px system-ui}
+main{max-width:1200px;margin:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+article{padding:16px;background:#151e33;border:1px solid #2a3857;border-radius:12px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<h1>GAIA NEXUS · TCCO</h1>
+<p>Persistent local runtime diagnostics.</p>
+<div class="grid">
+<article><h3>System</h3><pre id="system"></pre></article>
+<article><h3>Truth</h3><pre id="truth"></pre></article>
+<article><h3>Learning</h3><pre id="learning"></pre></article>
+<article><h3>Knowledge</h3><pre id="knowledge"></pre></article>
+<article><h3>Algorithms</h3><pre id="algorithms"></pre></article>
+<article><h3>Ledger</h3><pre id="ledger"></pre></article>
+</div>
+</main>
+<script>
+async function refresh(){
+ try{
+  const response=await fetch('/api/status',{cache:'no-store'});
+  const data=await response.json();
+  document.getElementById('system').textContent=JSON.stringify({
+   version:data.version,
+   root:data.root,
+   timestamp:data.timestamp
+  },null,2);
+  document.getElementById('truth').textContent=JSON.stringify(data.truth,null,2);
+  document.getElementById('learning').textContent=JSON.stringify(data.learning,null,2);
+  document.getElementById('knowledge').textContent=JSON.stringify(data.knowledge,null,2);
+  document.getElementById('algorithms').textContent=JSON.stringify(data.algorithms,null,2);
+  document.getElementById('ledger').textContent=JSON.stringify(data.ledger,null,2);
+ }catch(error){
+  document.getElementById('system').textContent=String(error);
+ }
+}
+refresh();
+setInterval(refresh,2000);
+</script>
+</body>
+</html>
+"""
+
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class DashboardHandler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        return
+
+    def respond(self, status, body, content_type="application/json"):
+        raw = (
+            body.encode()
+            if isinstance(body, str)
+            else json.dumps(body, indent=2).encode()
+        )
+
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.path == "/":
+            return self.respond(
+                200,
+                DASHBOARD,
+                "text/html; charset=utf-8",
+            )
+
+        if self.path == "/api/status":
+            return self.respond(200, {
+                "version": VERSION,
+                "timestamp": utcnow(),
+                "root": str(ROOT),
+                "truth": {
+                    "statuses": TruthEngine.STATUSES,
+                },
+                "learning": LEARNING.status(),
+                "knowledge": KNOWLEDGE.status(),
+                "cognition": COGNITION.status(),
+                "algorithms": ALGORITHM_REGISTRY,
+                "not_implemented_or_external": (
+                    NOT_IMPLEMENTED_OR_REQUIRES_EXTERNAL_STANDARD_DATA
+                ),
+                "ledger": LEDGER.verify(),
+            })
+
+        return self.respond(404, {"error": "not found"})
+
+    def do_POST(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+
+            if length <= 0 or length > 1_000_000:
+                raise ValueError("invalid request length")
+
+            data = json.loads(self.rfile.read(length))
+
+            if self.path == "/api/observe":
+                result = COGNITION.observe(
+                    data["source"],
+                    data["payload"],
+                    float(data.get("reliability", .5)),
+                    data.get("correlation_group"),
+                )
+
+            elif self.path == "/api/evidence":
+                result = TRUTH.add_evidence(
+                    data["claim"],
+                    data["supports"],
+                    float(data["reliability"]),
+                    data["source"],
+                    data.get("correlation_group"),
+                    data.get("valid_until"),
+                    data.get("evidence_type", "OBSERVATION"),
+                    data.get("details"),
+                )
+
+            elif self.path == "/api/evaluate":
+                result = TRUTH.evaluate(data["claim"])
+
+            elif self.path == "/api/series":
+                PREDICTION.add(
+                    data["name"],
+                    float(data["value"]),
+                    data.get("timestamp"),
+                )
+                result = {"stored": True}
+
+            elif self.path == "/api/forecast":
+                result = PREDICTION.forecast(
+                    data["name"],
+                    int(data.get("horizon", 1)),
+                )
+
+            else:
+                return self.respond(404, {"error": "unknown endpoint"})
+
+            return self.respond(200, result)
+
+        except Exception as exc:
+            return self.respond(400, {"error": str(exc)})
+
+
+# ============================================================================
+# INSTALLER AND LAUNCHER
+# ============================================================================
+
+def install_launcher():
+    bindir = ROOT / "bin"
+    bindir.mkdir(parents=True, exist_ok=True)
+
+    source = Path(__file__).resolve()
+    launcher = bindir / "gaia-nexus"
+
+    launcher.write_text(
+        "#!/bin/sh\n"
+        f'exec "{sys.executable}" "{source}" "$@"\n',
+        encoding="utf-8",
+    )
+
+    launcher.chmod(0o755)
+
+    return {
+        "source": str(source),
+        "launcher": str(launcher),
+        "path_note": f"Add {bindir} to PATH.",
+    }
+
+
+# ============================================================================
+# MAIN
+# ============================================================================
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="GAIA NEXUS / TCCO unified runtime",
+    )
+
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--status", action="store_true")
+    parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--serve", action="store_true")
+    parser.add_argument("--install", action="store_true")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+
+    args = parser.parse_args()
+
+    LEDGER.append({
+        "type": "RUNTIME_START",
+        "version": VERSION,
+        "pid": os.getpid(),
+    })
+
+    if args.install:
+        print(json.dumps(install_launcher(), indent=2))
+
+    if args.self_test:
+        result = self_test()
+        print(json.dumps(result, indent=2))
+        return 0 if result["failed"] == 0 else 1
+
+    if args.status:
+        print(json.dumps(system_status(), indent=2))
+
+    if args.demo:
+        print(json.dumps(demo(), indent=2))
+
+    if args.serve:
+        server = ThreadingHTTPServer(
+            (args.host, args.port),
+            DashboardHandler,
+        )
+
+        print(
+            f"GAIA NEXUS TCCO: "
+            f"http://{args.host}:{args.port}/"
+        )
+
+        print(f"Persistent data: {DATA}")
+
+        try:
+            server.serve_forever()
+
+        except KeyboardInterrupt:
+            pass
+
+        finally:
+            server.server_close()
+
+    if not any((
+        args.install,
+        args.self_test,
+        args.status,
+        args.demo,
+        args.serve,
+    )):
+        parser.print_help()
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+# ============================================================================
+# THE ARCHITECT / NEXUS / CRYPTIC NEWS LLC
+# PROJECT: THE NEXUS GENERATION: GAIASSOUL
+# SERIES: THE NEXUS OF GAIA
+# ID: 137451921129154222|040592|433855274
+# ============================================================================

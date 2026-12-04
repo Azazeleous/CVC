@@ -1,0 +1,728 @@
+Advanced Parametric & Computational Calculus Lab
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Parametric & Computational Calculus Lab</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'JetBrains Mono', monospace;
+            background-color: #080c14;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            background: #10b981;
+        }
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 4px;
+        }
+
+
+
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 2px;
+        }
+    </style>
+</head>
+<body class="text-gray-100 min-h-screen flex flex-col antialiased selection:bg-emerald-500 selection:text-black">
+
+    <!-- Top Navigation Bar -->
+    <header class="border-b border-gray-800 bg-gray-950/80 backdrop-blur-md px-6 py-3 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-50">
+        <div class="flex items-center space-x-3">
+            <div class="h-2.5 w-2.5 bg-emerald-500 rounded-full shadow-[0_0_10px_#10b981] animate-pulse"></div>
+            <h1 class="text-sm font-bold tracking-wider text-emerald-400 uppercase">Parametric Analysis Sandbox v2.0</h1>
+        </div>
+        <div class="flex items-center space-x-6 text-[11px] text-gray-400">
+            <div>CALCULUS ENGINE: <span class="text-emerald-400 font-semibold">ACTIVE</span></div>
+
+
+
+            <div id="fps-display">FPS: --</div>
+        </div>
+    </header>
+
+    <!-- Main Application Split-View Container -->
+    <div class="flex-1 flex flex-col lg:flex-row overflow-hidden">
+        
+        <!-- Left Column: Primary Simulator Space -->
+        <div class="flex-1 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-gray-900 via-gray-950 to-black relative flex items-center justify-center p-4 min-h-[400px] lg:min-h-0">
+            <canvas id="calculusCanvas" class="w-full h-full rounded-xl bg-gray-950/60 border border-gray-800/80 cursor-move shadow-2xl transition-all"></canvas>
+            
+            <!-- Dynamic Vector Overlay Legends (HUD Top Left) -->
+            <div class="absolute top-8 left-8 bg-gray-950/80 backdrop-blur-md border border-gray-800/60 p-3 rounded-lg text-[10px] space-y-1.5 pointer-events-none font-mono">
+                <div class="text-gray-400 font-bold uppercase tracking-wider mb-1 text-xs border-b border-gray-800 pb-1">Vector Legend</div>
+                <div class="flex items-center space-x-2">
+                    <span class="w-3 h-0.5 bg-emerald-400 inline-block"></span>
+                    <span>Trajectory Path</span>
+                </div>
+                <div class="flex items-center space-x-2">
+
+
+
+                    <span class="w-3 h-0.5 bg-cyan-400 inline-block"></span>
+                    <span>Velocity Vector (v)</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <span class="w-3 h-0.5 bg-fuchsia-400 inline-block"></span>
+                    <span>Acceleration Vector (a)</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <span class="w-3 h-0.5 bg-amber-500/40 inline-block border border-dashed border-amber-500"></span>
+                    <span>Osculating Circle (1/κ)</span>
+                </div>
+            </div>
+
+            <!-- Viewport Reset / Controls (HUD Bottom Left) -->
+            <div class="absolute bottom-8 left-8 flex space-x-2">
+                <button id="btn-recenter" class="bg-gray-900/90 hover:bg-gray-800 text-gray-300 border border-gray-700 p-2 rounded-lg text-xs transition flex items-center space-x-1.5" title="Recenter Viewport">
+                    <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4"/></svg>
+                    <span>Reset View</span>
+                </button>
+
+
+
+            </div>
+        </div>
+
+        <!-- Right Column: Computational Readouts & Controller Dashboard -->
+        <div class="w-full lg:w-[440px] bg-gray-950 border-t lg:border-t-0 lg:border-l border-gray-800 flex flex-col custom-scrollbar overflow-y-auto">
+            
+            <!-- Mathematical Profile / Formula Selector -->
+            <div class="p-5 border-b border-gray-800 bg-gray-900/20">
+                <label class="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Select Active Parametric System</label>
+                <select id="formula-preset" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs font-mono text-emerald-400 focus:outline-none focus:border-emerald-500 cursor-pointer">
+                    <option value="quantum">Quantum-Resonance Matrix (Original)</option>
+                    <option value="butterfly">Transcendental Butterfly Variant</option>
+                    <option value="lissajous">Complex Lissajous Knot (3:4)</option>
+                    <option value="hypotrochoid">Hypotrochoid Stellar Envelope</option>
+                </select>
+                
+                <div class="mt-3 bg-black/40 p-3 rounded-lg border border-gray-900 text-[11px] space-y-1.5 font-mono text-gray-400">
+                    <div id="expr-x"><span class="text-emerald-500 font-bold">X(t) =</span> ...</div>
+                    <div id="expr-y" class="border-t border-gray-800/40 pt-1.5"><span class="text-cyan-500 font-bold">Y(t) =</span> ...</div>
+
+
+
+                </div>
+            </div>
+
+            <!-- Real-time Numerical Calculus Analytics Engine Panel -->
+            <div class="p-5 border-b border-gray-800 bg-black/20">
+                <div class="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-3">Calculus & Kinematics Telemetry</div>
+                <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+                    <div class="bg-gray-900/50 p-2.5 rounded border border-gray-800/60">
+                        <div class="text-[10px] text-gray-500">Parameter (t)</div>
+                        <div id="calc-t" class="text-gray-200 font-bold mt-0.5">0.0000</div>
+                    </div>
+                    <div class="bg-gray-900/50 p-2.5 rounded border border-gray-800/60">
+                        <div class="text-[10px] text-gray-500">Arc Length (s)</div>
+                        <div id="calc-s" class="text-emerald-400 font-bold mt-0.5">0.0000</div>
+                    </div>
+                    <div class="bg-gray-900/50 p-2.5 rounded border border-gray-800/60">
+                        <div class="text-[10px] text-gray-500">Velocity |v|</div>
+                        <div id="calc-vel" class="text-cyan-400 font-bold mt-0.5">0.0000</div>
+                    </div>
+
+
+
+                    <div class="bg-gray-900/50 p-2.5 rounded border border-gray-800/60">
+                        <div class="text-[10px] text-gray-500">Acceleration |a|</div>
+                        <div id="calc-acc" class="text-fuchsia-400 font-bold mt-0.5">0.0000</div>
+                    </div>
+                    <div class="bg-gray-900/50 p-2.5 rounded border border-gray-800/60">
+                        <div class="text-[10px] text-gray-500">Curvature (κ)</div>
+                        <div id="calc-kappa" class="text-amber-400 font-bold mt-0.5">0.0000</div>
+                    </div>
+                    <div class="bg-gray-900/50 p-2.5 rounded border border-gray-800/60">
+                        <div class="text-[10px] text-gray-500">Radius of Curv. (R)</div>
+                        <div id="calc-radius" class="text-amber-400 font-bold mt-0.5">0.0000</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Custom Harmonics Mixer / Coefficient Adjuster Matrix -->
+            <div class="p-5 border-b border-gray-800 space-y-4">
+                <div class="flex justify-between items-center">
+                    <div class="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Dynamic Coefficient Matrix Mixer</div>
+
+
+
+                    <button id="btn-reset-coeffs" class="text-[10px] text-emerald-400 hover:underline">Reset to Default</button>
+                </div>
+
+                <div class="space-y-3.5 text-xs font-mono">
+                    <!-- Harmonic Coefficient A -->
+                    <div class="space-y-1.5">
+                        <div class="flex justify-between text-gray-400">
+                            <span>Amplitude Scalar (α)</span>
+                            <span id="val-coeff-alpha" class="text-emerald-400">1.00</span>
+                        </div>
+                        <input id="slider-alpha" type="range" min="0.1" max="2.5" step="0.05" value="1.00" class="w-full accent-emerald-500 bg-gray-800 h-1 rounded appearance-none cursor-pointer">
+                    </div>
+
+                    <!-- Harmonic Coefficient B -->
+                    <div class="space-y-1.5">
+                        <div class="flex justify-between text-gray-400">
+                            <span>Frequency Scalar (β)</span>
+                            <span id="val-coeff-beta" class="text-cyan-400">1.00</span>
+                        </div>
+
+
+
+                        <input id="slider-beta" type="range" min="0.1" max="3.0" step="0.05" value="1.00" class="w-full accent-cyan-500 bg-gray-800 h-1 rounded appearance-none cursor-pointer">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Viewport Visual Configuration Toggles -->
+            <div class="p-5 space-y-4 flex-1">
+                <div class="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Calculus Display Toggles</div>
+                
+                <div class="grid grid-cols-2 gap-3">
+                    <label class="flex items-center space-x-2 bg-gray-900/40 p-2 rounded.8 border border-gray-800 cursor-pointer select-none">
+                        <input type="checkbox" id="toggle-vel" checked class="accent-emerald-500 rounded">
+                        <span class="text-xs text-gray-300">Velocity Vector</span>
+                    </label>
+                    <label class="flex items-center space-x-2 bg-gray-900/40 p-2 rounded border border-gray-800 cursor-pointer select-none">
+                        <input type="checkbox" id="toggle-acc" checked class="accent-emerald-500 rounded">
+                        <span class="text-xs text-gray-300">Acceleration Vector</span>
+                    </label>
+                    <label class="flex items-center space-x-2 bg-gray-900/40 p-2 rounded border border-gray-800 cursor-pointer select-none">
+
+
+
+                        <input type="checkbox" id="toggle-osculating" checked class="accent-emerald-500 rounded">
+                        <span class="text-xs text-gray-300">Osculating Circle</span>
+                    </label>
+                    <label class="flex items-center space-x-2 bg-gray-900/40 p-2 rounded border border-gray-800 cursor-pointer select-none">
+                        <input type="checkbox" id="toggle-grid" checked class="accent-emerald-500 rounded">
+                        <span class="text-xs text-gray-300">Coordinate Grid</span>
+                    </label>
+                </div>
+
+                <div class="pt-2">
+                    <div class="grid grid-cols-2 gap-2">
+                        <button id="btn-pause-resume" class="bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-gray-950 font-bold py-2 px-3 rounded-lg text-xs transition flex items-center justify-center space-x-2">
+                            <span id="txt-pause-resume">Pause Engine</span>
+                        </button>
+                        <button id="btn-clear-length" class="bg-gray-800 hover:bg-gray-700 text-gray-300 py-2 px-3 rounded-lg text-xs border border-gray-700 transition flex items-center justify-center">
+                            <span>Reset Integration</span>
+                        </button>
+                    </div>
+                </div>
+
+
+
+            </div>
+
+            <!-- Decorative Base Analytics Meta -->
+            <div class="p-4 bg-gray-950 border-t border-gray-900 text-[10px] font-mono text-gray-500 flex justify-between">
+                <span>Calculus Method: Central Difference Matrix</span>
+                <span>O(h²) Precision</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Application Computational Sandbox Script Architecture -->
+    <script>
+        const canvas = document.getElementById('calculusCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Application State Matrices
+        let isEngineRunning = true;
+        let t = 0;
+        let dt = 0.012; // Parameter progression incremental step
+
+
+
+        let cumulativeArcLength = 0;
+        let lastPosition = null;
+
+        // Interactive Coeff Model Multipliers
+        let alphaCoeff = 1.0;
+        let betaCoeff = 1.0;
+
+        // Viewport Matrix Positioning Properties
+        let zoom = 100;
+        let panX = 0;
+        let panY = 0;
+        let isDragging = false;
+        let lastMouseX = 0;
+        let lastMouseY = 0;
+
+        // Diagnostic Variables
+        let lastTime = performance.now();
+        let fps = 60;
+
+
+
+
+        // Display Toggle Configuration States
+        const toggles = {
+            velocity: true,
+            acceleration: true,
+            osculating: true,
+            grid: true
+        };
+
+        // Complete Integrated Formula Blueprint Library
+        const formulaPresets = {
+            quantum: {
+                name: "Quantum-Resonance Matrix (Original)",
+                xExpr: "X(t) = α · [cos(β·t) + 0.5·cos(2β·t) + 0.5·cos(4β·t) + 0.375·cos(8β·t)]",
+                yExpr: "Y(t) = α · [2·sin(β·t) - sin(2β·t) + sin(4β·t) - 0.75·sin(8β·t)]",
+                calculate: (timeVal, a, b) => {
+                    const arg = b * timeVal;
+                    const x = a * (Math.cos(arg) + 0.5 * Math.cos(2 * arg) + 0.5 * Math.cos(4 * arg) + 0.375 * Math.cos(8 * arg));
+                    const y = a * (2 * Math.sin(arg) - Math.sin(2 * arg) + Math.sin(4 * arg) - 0.75 * Math.sin(8 * arg));
+                    return { x, y };
+
+
+
+                },
+                defaultZoom: 100,
+                maxT: Math.PI * 2
+            },
+            butterfly: {
+                name: "Transcendental Butterfly Variant",
+                xExpr: "X(t) = α · [sin(β·t) · (e^cos(β·t) - 2·cos(4β·t) - sin⁵(β·t/12))]",
+                yExpr: "Y(t) = α · [cos(β·t) · (e^cos(β·t) - 2·cos(4β·t) - sin⁵(β·t/12))]",
+                calculate: (timeVal, a, b) => {
+                    const arg = b * timeVal;
+                    const factor = Math.exp(Math.cos(arg)) - 2 * Math.cos(4 * arg) - Math.pow(Math.sin(arg / 12), 5);
+                    const x = a * Math.sin(arg) * factor;
+                    const y = a * Math.cos(arg) * factor * 0.8; // Normalized aspect scale
+                    return { x, y };
+                },
+                defaultZoom: 75,
+                maxT: Math.PI * 24
+            },
+            lissajous: {
+
+
+
+                name: "Complex Lissajous Knot (3:4)",
+                xExpr: "X(t) = α · sin(3 · β · t + π/2)",
+                yExpr: "Y(t) = α · sin(4 · β · t)",
+                calculate: (timeVal, a, b) => {
+                    const x = a * 1.5 * Math.sin(3 * b * timeVal + Math.PI / 2);
+                    const y = a * 1.5 * Math.sin(4 * b * timeVal);
+                    return { x, y };
+                },
+                defaultZoom: 120,
+                maxT: Math.PI * 2
+            },
+            hypotrochoid: {
+                name: "Hypotrochoid Stellar Envelope",
+                xExpr: "X(t) = α · [1.5·cos(β·t) + 0.5·cos(3.0·β·t)]",
+                yExpr: "Y(t) = α · [1.5·sin(β·t) - 0.5·sin(3.0·β·t)]",
+                calculate: (timeVal, a, b) => {
+                    const arg = b * timeVal;
+                    const x = a * (1.3 * Math.cos(arg) + 0.6 * Math.cos(3.5 * arg));
+                    const y = a * (1.3 * Math.sin(arg) - 0.6 * Math.sin(3.5 * arg));
+
+
+
+                    return { x, y };
+                },
+                defaultZoom: 110,
+                maxT: Math.PI * 10
+            }
+        };
+
+        let activePresetKey = 'quantum';
+
+        // Core Coordinate Retrieval Engine Interface
+        function getPos(timeVal) {
+            return formulaPresets[activePresetKey].calculate(timeVal, alphaCoeff, betaCoeff);
+        }
+
+        // High-Precision Discrete Computational Differentiation Module (Central Difference O(h²))
+        function computeCalculusAt(timeVal) {
+            const h = 0.001; // Step variation parameter limit for differentiation
+
+            const p_minus2 = getPos(timeVal - 2 * h);
+
+
+
+            const p_minus1 = getPos(timeVal - h);
+            const p_curr   = getPos(timeVal);
+            const p_plus1  = getPos(timeVal + h);
+            const p_plus2  = getPos(timeVal + 2 * h);
+
+            // First Derivative (Velocity Vector components)
+            // dx/dt = (-x(t+2h) + 8x(t+h) - 8x(t-h) + x(t-2h)) / (12h)
+            const vx = (-p_plus2.x + 8 * p_plus1.x - 8 * p_minus1.x + p_minus2.x) / (12 * h);
+            const vy = (-p_plus2.y + 8 * p_plus1.y - 8 * p_minus1.y + p_minus2.y) / (12 * h);
+
+            // Second Derivative (Acceleration Vector components)
+            const ax = (-p_plus2.x + 16 * p_plus1.x - 30 * p_curr.x + 16 * p_minus1.x - p_minus2.x) / (12 * h * h);
+            const ay = (-p_plus2.y + 16 * p_plus1.y - 30 * p_curr.y + 16 * p_minus1.y - p_minus2.y) / (12 * h * h);
+
+            // Scalar Magnitudes
+            const speed = Math.sqrt(vx * vx + vy * vy);
+            const accelMag = Math.sqrt(ax * ax + ay * ay);
+
+            // Differential Curvature: κ = |x'y'' - y'x''| / (x'² + y'²)^(1.5)
+
+
+
+            const numerator = vx * ay - vy * ax;
+            const denominator = Math.pow(vx * vx + vy * vy, 1.5);
+            const kappa = denominator > 0.00001 ? Math.abs(numerator / denominator) : 0;
+            const radius = kappa > 0.0001 ? 1 / kappa : Infinity;
+
+            // Unit Normal Vector for center alignment calculation direction
+            const nx = -vy / (speed || 1);
+            const ny = vx / (speed || 1);
+            // Sign determination for direction of curve bending orientation
+            const sideSign = Math.sign(numerator);
+
+            return {
+                x: p_curr.x, y: p_curr.y,
+                vx, vy, speed,
+                ax, ay, accelMag,
+                kappa, radius,
+                cx: p_curr.x + (nx * radius * sideSign),
+                cy: p_curr.y + (ny * radius * sideSign)
+            };
+
+
+
+        }
+
+        // View Matrix Updates
+        function initViewport() {
+            const rect = canvas.getBoundingClientRect();
+            canvas.width = rect.width * (window.devicePixelRatio || 1);
+            canvas.height = rect.height * (window.devicePixelRatio || 1);
+            ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
+            
+            panX = rect.width / 2;
+            panY = rect.height / 2;
+            zoom = formulaPresets[activePresetKey].defaultZoom;
+        }
+
+        function updateExpressionDisplays() {
+            const preset = formulaPresets[activePresetKey];
+            document.getElementById('expr-x').innerHTML = `<span class="text-emerald-400 font-bold">X(t) =</span> ${preset.xExpr.split('=')[1] || preset.xExpr}`;
+            document.getElementById('expr-y').innerHTML = `<span class="text-cyan-400 font-bold">Y(t) =</span> ${preset.yExpr.split('=')[1] || preset.yExpr}`;
+        }
+
+
+
+
+        // Render Frame Execution System
+        function draw(timestamp) {
+            // Frame Diagnostic Metric Processing
+            const dtFrame = timestamp - lastTime;
+            lastTime = timestamp;
+            if (dtFrame > 0 && Math.random() < 0.08) {
+                document.getElementById('fps-display').textContent = `FPS: ${Math.round(1000 / dtFrame)}`;
+            }
+
+            const w = canvas.width / (window.devicePixelRatio || 1);
+            const h = canvas.height / (window.devicePixelRatio || 1);
+            
+            ctx.clearRect(0, 0, w, h);
+
+            // Display Base Axis Environment Grid Layout
+            if (toggles.grid) {
+                drawGridSpace(w, h);
+            }
+
+
+
+
+            // Draw Complete Analytical Trajectory Curve Loop Path Line Envelope
+            ctx.beginPath();
+            ctx.lineWidth = 1.75;
+            ctx.strokeStyle = 'rgba(16, 185, 129, 0.45)'; // Faded trace lines trajectory color mapping
+            
+            const steps = 500;
+            const maxRangeT = formulaPresets[activePresetKey].maxT;
+            for(let i = 0; i <= steps; i++) {
+                const sampleT = (i / steps) * maxRangeT;
+                const pt = getPos(sampleT);
+                const sx = panX + pt.x * zoom;
+                const sy = panY - pt.y * zoom;
+                if(i === 0) ctx.moveTo(sx, sy);
+                else ctx.lineTo(sx, sy);
+            }
+            ctx.stroke();
+
+            // Perform Discrete Step Computational Calculus Evaluation Loop
+            const calc = computeCalculusAt(t);
+
+
+
+
+            // Numerical Arc Length Accumulator integration stage computation block
+            if (isEngineRunning) {
+                if (lastPosition !== null) {
+                    const currentActualPos = getPos(t);
+                    const dx = currentActualPos.x - lastPosition.x;
+                    const dy = currentActualPos.y - lastPosition.y;
+                    cumulativeArcLength += Math.sqrt(dx*dx + dy*dy);
+                }
+                lastPosition = getPos(t);
+                
+                t += dt;
+                if (t > maxRangeT) {
+                    t = 0; // Seamless loop resets
+                }
+            }
+
+            const currentScreenX = panX + calc.x * zoom;
+            const currentScreenY = panY - calc.y * zoom;
+
+
+
+
+            // Optional Calculus UI Structural Elements Drawing Steps
+            // 1. Osculating Curvature Ring Circle System Geometry
+            if (toggles.osculating && isFinite(calc.radius) && calc.radius < 50) {
+                const cxScreen = panX + calc.cx * zoom;
+                const cyScreen = panY - calc.cy * zoom;
+                const radiusScreen = calc.radius * zoom;
+
+                ctx.beginPath();
+                ctx.arc(cxScreen, cyScreen, radiusScreen, 0, Math.PI * 2);
+                ctx.strokeStyle = 'rgba(245, 158, 11, 0.22)';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([4, 4]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                
+                // Draw local radius connection line wire
+                ctx.beginPath();
+                ctx.moveTo(currentScreenX, currentScreenY);
+                ctx.lineTo(cxScreen, cyScreen);
+
+
+
+                ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+                ctx.stroke();
+            }
+
+            // 2. Velocity Component Acceleration Direction Vector Arrows Trace
+            if (toggles.velocity) {
+                // Vector Scale representation normalization
+                const vScale = 0.35;
+                const vxTargetX = currentScreenX + (calc.vx * vScale) * zoom;
+                const vxTargetY = currentScreenY - (calc.vy * vScale) * zoom;
+                drawArrow(currentScreenX, currentScreenY, vxTargetX, vxTargetY, '#06b6d4', 2);
+            }
+
+            if (toggles.acceleration) {
+                const aScale = 0.15;
+                const axTargetX = currentScreenX + (calc.ax * aScale) * zoom;
+                const axTargetY = currentScreenY - (calc.ay * aScale) * zoom;
+                drawArrow(currentScreenX, currentScreenY, axTargetX, axTargetY, '#e0a7ff', 2);
+            }
+
+
+
+
+            // Draw Core Tracking Particle Entity Node Dot Point
+            ctx.beginPath();
+            ctx.arc(currentScreenX, currentScreenY, 5, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.shadowBlur = 12;
+            ctx.shadowColor = '#10b981';
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            // Stream Output Values directly to Telemetry Dashboard HUD Element Grid Matrix
+            document.getElementById('calc-t').textContent = t.toFixed(4);
+            document.getElementById('calc-s').textContent = cumulativeArcLength.toFixed(4);
+            document.getElementById('calc-vel').textContent = calc.speed.toFixed(4);
+            document.getElementById('calc-acc').textContent = calc.accelMag.toFixed(4);
+            document.getElementById('calc-kappa').textContent = calc.kappa.toFixed(4);
+            document.getElementById('calc-radius').textContent = isFinite(calc.radius) ? calc.radius.toFixed(4) : "Infinity";
+
+            requestAnimationFrame(draw);
+        }
+
+
+
+
+        // Math Utility Geometry Graphic Vector Arrow Generator Component Function
+        function drawArrow(fromx, fromy, tox, toy, color, thickness) {
+            const headlen = 7; // length of head in pixels
+            const dx = tox - fromx;
+            const dy = toy - fromy;
+            const angle = Math.atan2(dy, dx);
+            
+            ctx.strokeStyle = color;
+            ctx.fillStyle = color;
+            ctx.lineWidth = thickness;
+            
+            ctx.beginPath();
+            ctx.moveTo(fromx, fromy);
+            ctx.lineTo(tox, toy);
+            ctx.stroke();
+            
+            ctx.beginPath();
+            ctx.moveTo(tox, toy);
+            ctx.lineTo(tox - headlen * Math.cos(angle - Math.PI / 6), toy - headlen * Math.sin(angle - Math.PI / 6));
+
+
+
+            ctx.lineTo(tox - headlen * Math.cos(angle + Math.PI / 6), toy - headlen * Math.sin(angle + Math.PI / 6));
+            ctx.fill();
+        }
+
+        function drawGridSpace(w, h) {
+            ctx.strokeStyle = 'rgba(30, 41, 59, 0.4)';
+            ctx.lineWidth = 0.5;
+            const size = 0.5 * zoom;
+            
+            let startX = panX % size;
+            for (let x = startX; x < w; x += size) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+            }
+            let startY = panY % size;
+            for (let y = startY; y < h; y += size) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+            }
+
+            // Origin Crosshair Coordinate Center Matrix Line Anchors
+
+
+
+            ctx.strokeStyle = 'rgba(71, 85, 105, 0.4)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(panX, 0); ctx.lineTo(panX, h);
+            ctx.moveTo(0, panY); ctx.lineTo(w, panY);
+            ctx.stroke();
+        }
+
+        // Interactive Interface Event Listeners Framework
+        document.getElementById('formula-preset').addEventListener('change', (e) => {
+            activePresetKey = e.target.value;
+            t = 0;
+            cumulativeArcLength = 0;
+            lastPosition = null;
+            zoom = formulaPresets[activePresetKey].defaultZoom;
+            updateExpressionDisplays();
+        });
+
+        document.getElementById('btn-pause-resume').addEventListener('click', () => {
+
+
+
+            isEngineRunning = !isEngineRunning;
+            document.getElementById('txt-pause-resume').textContent = isEngineRunning ? "Pause Engine" : "Resume Engine";
+        });
+
+        document.getElementById('btn-clear-length').addEventListener('click', () => {
+            cumulativeArcLength = 0;
+        });
+
+        document.getElementById('btn-recenter').addEventListener('click', () => {
+            const rect = canvas.getBoundingClientRect();
+            panX = rect.width / 2;
+            panY = rect.height / 2;
+            zoom = formulaPresets[activePresetKey].defaultZoom;
+        });
+
+        // Coefficient Multiplier Mixers Change Listeners
+        document.getElementById('slider-alpha').addEventListener('input', (e) => {
+            alphaCoeff = parseFloat(e.target.value);
+            document.getElementById('val-coeff-alpha').textContent = alphaCoeff.toFixed(2);
+
+
+
+        });
+
+        document.getElementById('slider-beta').addEventListener('input', (e) => {
+            betaCoeff = parseFloat(e.target.value);
+            document.getElementById('val-coeff-beta').textContent = betaCoeff.toFixed(2);
+        });
+
+        document.getElementById('btn-reset-coeffs').addEventListener('click', () => {
+            alphaCoeff = 1.0;
+            betaCoeff = 1.0;
+            document.getElementById('slider-alpha').value = 1.0;
+            document.getElementById('slider-beta').value = 1.0;
+            document.getElementById('val-coeff-alpha').textContent = "1.00";
+            document.getElementById('val-coeff-beta').textContent = "1.00";
+        });
+
+        // Toggle Control Hooks
+        document.getElementById('toggle-vel').addEventListener('change', (e) => toggles.velocity = e.target.checked);
+        document.getElementById('toggle-acc').addEventListener('change', (e) => toggles.acceleration = e.target.checked);
+
+
+
+        document.getElementById('toggle-osculating').addEventListener('change', (e) => toggles.osculating = e.target.checked);
+        document.getElementById('toggle-grid').addEventListener('change', (e) => toggles.grid = e.target.checked);
+
+        // Viewport Mouse Navigation Matrix Mapping Handlers
+        canvas.addEventListener('mousedown', (e) => {
+            isDragging = true;
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+        });
+
+        window.addEventListener('mouseup', () => isDragging = false);
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (!isDragging) return;
+            const dx = e.clientX - lastMouseX;
+            const dy = e.clientY - lastMouseY;
+            panX += dx;
+            panY += dy;
+            lastMouseX = e.clientX;
+
+
+
+            lastMouseY = e.clientY;
+        });
+
+        canvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            const factor = e.deltaY < 0 ? 1.15 : 0.85;
+            const nextZoom = zoom * factor;
+            
+            if (nextZoom > 10 && nextZoom < 3000) {
+                panX = mouseX - (mouseX - panX) * factor;
+                panY = mouseY - (mouseY - panY) * factor;
+                zoom = nextZoom;
+            }
+        }, { passive: false });
+
+
+
+
+        // Document Kick-off Initiation
+        window.addEventListener('resize', () => {
+            const rect = canvas.getBoundingClientRect();
+            canvas.width = rect.width * (window.devicePixelRatio || 1);
+            canvas.height = rect.height * (window.devicePixelRatio || 1);
+            ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
+        });
+
+        window.onload = () => {
+            initViewport();
+            updateExpressionDisplays();
+            requestAnimationFrame(draw);
+        };
+    </script>
+</body>
+</html>
+
+

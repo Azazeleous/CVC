@@ -1,0 +1,17 @@
+# NEXUS COAXIAL FM SPIRAL SOUND BANK (174 Hz - 963 Hz SOLFEGGIO HARMONIC MATRIX)
+# Channel Bus Mapping across 14 Depth Layers (Forward & Inverse Coaxial Nodes)
+
+[BUS_00] 174.00 Hz | Foundation Polar Anchor | Depth 00 | Delta -0.30 MHz
+[BUS_01] 210.42 Hz | Sidereal Orbital Lock   | Depth 01 | Delta -0.25 MHz
+[BUS_02] 285.00 Hz | Quantum Field Harmonics | Depth 02 | Delta -0.20 MHz
+[BUS_03] 396.00 Hz | Liberation Torsion Base | Depth 03 | Delta -0.15 MHz
+[BUS_04] 417.00 Hz | Resonance Phase Shift   | Depth 04 | Delta -0.10 MHz
+[BUS_05] 432.00 Hz | Natural Equatorial Sync | Depth 05 | Delta -0.05 MHz
+[BUS_06] 528.00 Hz | Bowcrosstie Origin Core | Depth 06 | Delta  0.00 MHz
+[BUS_07] 594.00 Hz | Coaxial Lattice Bridge  | Depth 07 | Delta +0.05 MHz
+[BUS_08] 639.00 Hz | Cloverfield Relay Mesh  | Depth 08 | Delta +0.10 MHz
+[BUS_09] 741.00 Hz | SATCOM Bidirectional Tx | Depth 09 | Delta +0.15 MHz
+[BUS_10] 812.50 Hz | Quadraton Density Gate  | Depth 10 | Delta +0.20 MHz
+[BUS_11] 852.00 Hz | Spirograph 4D Ray Cast  | Depth 11 | Delta +0.25 MHz
+[BUS_12] 918.00 Hz | Firmament Horizon Lock  | Depth 12 | Delta +0.30 MHz
+[BUS_13] 963.00 Hz | Crown Ether Omni-Node   | Depth 13 | Delta +0.35 MHz

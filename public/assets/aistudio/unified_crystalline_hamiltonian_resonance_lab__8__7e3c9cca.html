@@ -1,0 +1,1159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Unified Crystalline Hamiltonian Resonance Lab</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+        }
+
+        :root {
+            --bg-dark: #04060a;
+            --panel-bg: rgba(8, 12, 22, 0.65);
+            --panel-border-cyan: rgba(0, 255, 204, 0.3);
+            --panel-border-purple: rgba(189, 0, 255, 0.3);
+            --accent-cyan: #00ffcc;
+            --accent-purple: #bd00ff;
+            --accent-pink: #ff0077;
+            --danger-red: #ff3333;
+            --text-primary: #ffffff;
+            --text-secondary: #8ea1b4;
+            --font-stack: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--bg-dark);
+            font-family: var(--font-stack);
+            color: var(--text-primary);
+        }
+
+        /* Top Navigation Header */
+        #top-header {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 44px;
+            background: linear-gradient(180deg, rgba(6, 10, 18, 0.95) 0%, rgba(6, 10, 18, 0.2) 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.15em;
+            text-transform: uppercase;
+            color: var(--accent-cyan);
+            text-shadow: 0 0 10px rgba(0, 255, 204, 0.5);
+            z-index: 50;
+            cursor: pointer;
+            border-bottom: 1px solid rgba(0, 255, 204, 0.12);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            transition: all 0.3s ease;
+        }
+
+        #top-header:hover {
+            background: linear-gradient(180deg, rgba(0, 255, 204, 0.15) 0%, rgba(6, 10, 18, 0.4) 100%);
+            border-bottom-color: rgba(0, 255, 204, 0.35);
+        }
+
+        /* Anchored Viewport Container (0, 0, 0 Origin) */
+        #viewport-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+
+        /* PDF Document Canvas Layer - Anchored at 0,0 */
+        #pdfCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            pointer-events: none;
+            opacity: 0.45;
+            transition: opacity 0.3s ease;
+        }
+
+        /* Simulation Canvas Layer - Anchored at 0,0 */
+        #simCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            z-index: 2;
+            cursor: crosshair;
+        }
+
+        /* Parallax Shimmer Animated Hue Border & Glow Effect */
+        @keyframes parallaxShimmerHue {
+            0% {
+                border-color: rgba(0, 255, 204, 0.35);
+                box-shadow: 0 0 25px rgba(0, 255, 204, 0.15), inset 0 0 15px rgba(0, 255, 204, 0.08);
+            }
+            33% {
+                border-color: rgba(189, 0, 255, 0.35);
+                box-shadow: 0 0 25px rgba(189, 0, 255, 0.15), inset 0 0 15px rgba(189, 0, 255, 0.08);
+            }
+            66% {
+                border-color: rgba(255, 0, 119, 0.35);
+                box-shadow: 0 0 25px rgba(255, 0, 119, 0.15), inset 0 0 15px rgba(255, 0, 119, 0.08);
+            }
+            100% {
+                border-color: rgba(0, 255, 204, 0.35);
+                box-shadow: 0 0 25px rgba(0, 255, 204, 0.15), inset 0 0 15px rgba(0, 255, 204, 0.08);
+            }
+        }
+
+        /* Side Glassmorphism Margin Crawl / Peek Panels */
+        .glass-side-panel {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            height: 100vh;
+            width: 320px;
+            background: var(--panel-bg);
+            backdrop-filter: blur(24px);
+            -webkit-backdrop-filter: blur(24px);
+            z-index: 30;
+            display: flex;
+            flex-direction: column;
+            padding: 54px 18px 20px 18px;
+            gap: 14px;
+            overflow-y: auto;
+            transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s ease;
+            animation: parallaxShimmerHue 10s infinite alternate ease-in-out;
+        }
+
+        /* Left Side Panel Configuration */
+        #leftPanel {
+            left: 0;
+            border-right: 1px solid var(--panel-border-cyan);
+            border-radius: 0 16px 16px 0;
+            transform: translateX(-275px); /* Crawl/peek margin peek mode */
+        }
+
+        #leftPanel.active, #leftPanel:hover {
+            transform: translateX(0);
+        }
+
+        /* Right Side Panel Configuration */
+        #rightPanel {
+            right: 0;
+            border-left: 1px solid var(--panel-border-purple);
+            border-radius: 16px 0 0 16px;
+            transform: translateX(275px); /* Crawl/peek margin peek mode */
+        }
+
+        #rightPanel.active, #rightPanel:hover {
+            transform: translateX(0);
+        }
+
+        /* Hidden State for Panels */
+        .glass-side-panel.collapsed {
+            opacity: 0.15;
+            pointer-events: auto;
+        }
+
+        /* Visual Crawl / Peek Handle Strip */
+        .peek-handle {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 24px;
+            height: 100px;
+            background: rgba(0, 255, 204, 0.08);
+            border: 1px solid rgba(0, 255, 204, 0.25);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 10px;
+            font-family: monospace;
+            color: var(--accent-cyan);
+            cursor: pointer;
+            border-radius: 8px;
+            text-orientation: upright;
+            writing-mode: vertical-lr;
+            letter-spacing: 2px;
+            box-shadow: 0 0 12px rgba(0, 255, 204, 0.2);
+            transition: all 0.3s ease;
+        }
+
+        #leftPanel .peek-handle {
+            right: 8px;
+            border-left: none;
+        }
+
+        #rightPanel .peek-handle {
+            left: 8px;
+            border-right: none;
+            background: rgba(189, 0, 255, 0.08);
+            border-color: rgba(189, 0, 255, 0.25);
+            color: var(--accent-purple);
+            box-shadow: 0 0 12px rgba(189, 0, 255, 0.2);
+        }
+
+        .glass-side-panel:hover .peek-handle, .glass-side-panel.active .peek-handle {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        /* Duplicated Header Double-Click Functional Wrapper */
+        .panel-header-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            padding-bottom: 10px;
+            cursor: pointer;
+        }
+
+        .panel-header-bar:hover {
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 6px;
+        }
+
+        .panel-title {
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--accent-cyan);
+            text-shadow: 0 0 8px rgba(0, 255, 204, 0.4);
+        }
+
+        .panel-subtitle {
+            font-size: 9px;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        /* Controls styling */
+        .section-header {
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: var(--text-secondary);
+            margin-top: 4px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            padding-bottom: 4px;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .control-label {
+            display: flex;
+            justify-content: space-between;
+            font-size: 10px;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        .control-value {
+            font-family: monospace;
+            color: var(--accent-cyan);
+            font-weight: bold;
+        }
+
+        .slider-input {
+            width: 100%;
+            -webkit-appearance: none;
+            appearance: none;
+            height: 4px;
+            border-radius: 2px;
+            background: rgba(255, 255, 255, 0.1);
+            outline: none;
+            cursor: pointer;
+        }
+
+        .slider-input::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: var(--text-primary);
+            box-shadow: 0 0 10px var(--accent-cyan);
+            border: 2px solid var(--bg-dark);
+            transition: transform 0.1s ease;
+        }
+
+        .toggle-row, .btn-group {
+            display: flex;
+            gap: 4px;
+            background: rgba(0, 0, 0, 0.35);
+            border-radius: 6px;
+            padding: 2px;
+            border: 1px solid rgba(255, 255, 255, 0.06);
+        }
+
+        .btn-toggle, .selector-btn {
+            flex: 1;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 5px;
+            color: var(--text-secondary);
+            padding: 7px 4px;
+            font-size: 9px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            text-transform: uppercase;
+            text-align: center;
+        }
+
+        .btn-toggle.active, .selector-btn.active {
+            background: rgba(0, 255, 204, 0.18);
+            border-color: var(--accent-cyan);
+            color: var(--accent-cyan);
+            box-shadow: 0 0 8px rgba(0, 255, 204, 0.2);
+        }
+
+        .diagnostics-box {
+            background: rgba(0, 0, 0, 0.45);
+            border-radius: 8px;
+            padding: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            font-family: monospace;
+            font-size: 10px;
+        }
+
+        .diag-row {
+            display: flex;
+            justify-content: space-between;
+        }
+
+        .status-badge {
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-weight: bold;
+        }
+
+        .status-nominal {
+            background: rgba(0, 255, 100, 0.15);
+            color: #00ff64;
+        }
+
+        .status-failed {
+            background: rgba(255, 51, 51, 0.25);
+            color: var(--danger-red);
+        }
+
+        .action-btn {
+            background: linear-gradient(135deg, rgba(255, 0, 119, 0.2) 0%, rgba(10, 15, 30, 0.6) 100%);
+            border: 1px solid rgba(255, 0, 119, 0.4);
+            color: #ffffff;
+            padding: 8px;
+            border-radius: 6px;
+            font-size: 9px;
+            font-weight: bold;
+            cursor: pointer;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            transition: all 0.2s ease;
+        }
+
+        .action-btn:hover {
+            background: linear-gradient(135deg, rgba(255, 0, 119, 0.35) 0%, rgba(255, 0, 119, 0.15) 100%);
+            border-color: var(--accent-pink);
+            box-shadow: 0 0 12px rgba(255, 0, 119, 0.3);
+        }
+
+        .auto-badge {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 9px;
+            background: rgba(189, 0, 255, 0.12);
+            border: 1px solid rgba(189, 0, 255, 0.35);
+            color: #e5a6ff;
+            padding: 3px 8px;
+            border-radius: 20px;
+            cursor: pointer;
+        }
+
+        .auto-dot {
+            width: 6px;
+            height: 6px;
+            background-color: var(--accent-purple);
+            border-radius: 50%;
+            box-shadow: 0 0 8px var(--accent-purple);
+        }
+
+        /* Ambient Instruction Toast */
+        .message-toast {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--panel-bg);
+            border: 1px solid var(--panel-border-cyan);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border-radius: 20px;
+            padding: 8px 18px;
+            font-size: 10px;
+            color: var(--text-secondary);
+            z-index: 40;
+            pointer-events: none;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+            transition: all 0.3s ease;
+            text-align: center;
+            white-space: nowrap;
+        }
+
+        .message-toast span {
+            color: var(--accent-cyan);
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Top Nav Header with Double-Click To Reveal UI -->
+    <header id="top-header" title="Double-Click Header to Toggle View Panels">
+        ⚡ Crystalline Hamiltonian Resonance Lab &bull; Double-Click Header / Side Panes to Lock / Collapses UI ⚡
+    </header>
+
+    <!-- Anchored Viewport Container (0, 0) -->
+    <div id="viewport-container">
+        <!-- PDF Document Vector Canvas Overlay (Anchored at 0, 0) -->
+        <canvas id="pdfCanvas"></canvas>
+        <!-- Dynamic Simulation Canvas Layer (Anchored at 0, 0) -->
+        <canvas id="simCanvas"></canvas>
+    </div>
+
+    <!-- Far Left Margin Glass Panel (Top to Bottom, Parallax Shimmer Hue) -->
+    <div class="glass-side-panel" id="leftPanel">
+        <div class="peek-handle">CRYSTAL LATTICE</div>
+        
+        <!-- Duplicated Functional Header 1 -->
+        <div class="panel-header-bar" id="leftHeaderBar" title="Double-Click Header to Pin/Toggle Panel">
+            <div>
+                <h2 class="panel-title">Lattice Engine</h2>
+                <span class="panel-subtitle">Double-Click To Toggle Lock</span>
+            </div>
+            <div class="auto-badge" id="autoPilotToggle">
+                <div class="auto-dot"></div>
+                <span id="autoStatusText">Auto</span>
+            </div>
+        </div>
+
+        <!-- Crystalline Engine Controls -->
+        <div class="section-header">Resonance Controls</div>
+
+        <div class="control-group">
+            <label class="control-label" for="freqInput">
+                <span>Resonance Frequency</span>
+                <span class="control-value" id="freqVal">0.045 Hz</span>
+            </label>
+            <input type="range" id="freqInput" class="slider-input" min="0.005" max="0.15" step="0.001" value="0.045">
+        </div>
+
+        <div class="control-group">
+            <label class="control-label" for="scaleInput">
+                <span>Expansion Scale</span>
+                <span class="control-value" id="scaleVal">1.00x</span>
+            </label>
+            <input type="range" id="scaleInput" class="slider-input" min="0.3" max="2.5" step="0.01" value="1.0">
+        </div>
+
+        <div class="control-group">
+            <label class="control-label">Lattice Matrix Mode</label>
+            <div class="toggle-row">
+                <button class="btn-toggle active" data-mode="alternating">Alt</button>
+                <button class="btn-toggle" data-mode="hollow">Hollow (◊)</button>
+                <button class="btn-toggle" data-mode="filled">Filled (◈)</button>
+            </div>
+        </div>
+
+        <div class="section-header">PDF Vector Overlay Layer</div>
+
+        <div class="control-group">
+            <label class="control-label" for="pdfOpacityInput">
+                <span>PDF Document Opacity</span>
+                <span class="control-value" id="pdfOpacityVal">45%</span>
+            </label>
+            <input type="range" id="pdfOpacityInput" class="slider-input" min="0" max="1" step="0.05" value="0.45">
+        </div>
+
+        <div class="control-group">
+            <label class="control-label">PDF Render Document</label>
+            <div class="btn-group">
+                <button class="selector-btn active" id="pdfDoc1">Lattice Theory</button>
+                <button class="selector-btn" id="pdfDoc2">Singularity Proof</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Far Right Margin Glass Panel (Top to Bottom, Parallax Shimmer Hue) -->
+    <div class="glass-side-panel" id="rightPanel">
+        <div class="peek-handle">HAMILTONIAN LAB</div>
+
+        <!-- Duplicated Functional Header 2 -->
+        <div class="panel-header-bar" id="rightHeaderBar" title="Double-Click Header to Pin/Toggle Panel">
+            <div>
+                <h2 class="panel-title" style="color: var(--accent-purple);">Hamiltonian Dynamics</h2>
+                <span class="panel-subtitle">Double-Click To Toggle Lock</span>
+            </div>
+            <div style="font-family: monospace; font-size: 10px; color: var(--accent-purple);" id="patternSign">◊ ◈ ◊</div>
+        </div>
+
+        <!-- Hamiltonian Control Parameters -->
+        <div class="section-header">Integrator Dynamics</div>
+
+        <div class="control-group">
+            <label class="control-label">Methodology</label>
+            <div class="btn-group">
+                <button class="selector-btn" id="btn-euler">Euler</button>
+                <button class="selector-btn active" id="btn-leapfrog">Leapfrog</button>
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label class="control-label" for="slider-softening">
+                <span>Softening Coefficient (&epsilon;)</span>
+                <span class="control-value" id="display-softening">0.00</span>
+            </label>
+            <input type="range" id="slider-softening" class="slider-input" min="0" max="40" step="0.5" value="0">
+        </div>
+
+        <div class="control-group">
+            <label class="control-label" for="slider-dt">
+                <span>Time Step Magnitude (dt)</span>
+                <span class="control-value" id="display-dt">0.10</span>
+            </label>
+            <input type="range" id="slider-dt" class="slider-input" min="0.01" max="0.5" step="0.01" value="0.10">
+        </div>
+
+        <div class="control-group">
+            <label class="control-label" for="slider-mass">
+                <span>Core Attractor Mass (&mu;)</span>
+                <span class="control-value" id="display-mass">15000</span>
+            </label>
+            <input type="range" id="slider-mass" class="slider-input" min="1000" max="40000" step="1000" value="15000">
+        </div>
+
+        <div class="section-header">State Vector Metrics</div>
+        <div class="diagnostics-box">
+            <div class="diag-row">
+                <span>Status:</span>
+                <span id="status-badge" class="status-badge status-nominal">NOMINAL</span>
+            </div>
+            <div class="diag-row">
+                <span>Radius (r):</span>
+                <span id="diag-r" class="diag-val">--</span>
+            </div>
+            <div class="diag-row">
+                <span>Hamiltonian Energy (H):</span>
+                <span id="diag-energy" class="diag-val">--</span>
+            </div>
+            <div class="diag-row">
+                <span>Velocity Vector:</span>
+                <span id="diag-vel" class="diag-val">--</span>
+            </div>
+        </div>
+
+        <button class="action-btn" id="btn-reset">Reset Test Vector</button>
+        <button class="action-btn" style="background:none; border:1px solid rgba(255,255,255,0.15);" id="btn-collision">Force Singularity Run</button>
+    </div>
+
+    <!-- Notification Toast -->
+    <div class="message-toast" id="systemToast">
+        System Protocol: <span>PDF Document & Simulation Anchored at (0,0)</span>. Hover side panels to peek or double-click headers to pin.
+    </div>
+
+    <script>
+        // DOM Elements
+        const pdfCanvas = document.getElementById('pdfCanvas');
+        const pdfCtx = pdfCanvas.getContext('2d');
+        const simCanvas = document.getElementById('simCanvas');
+        const simCtx = simCanvas.getContext('2d');
+
+        const topHeader = document.getElementById('top-header');
+        const leftPanel = document.getElementById('leftPanel');
+        const rightPanel = document.getElementById('rightPanel');
+        const leftHeaderBar = document.getElementById('leftHeaderBar');
+        const rightHeaderBar = document.getElementById('rightHeaderBar');
+
+        const autoPilotToggle = document.getElementById('autoPilotToggle');
+        const autoStatusText = document.getElementById('autoStatusText');
+        const systemToast = document.getElementById('systemToast');
+
+        // Inputs
+        const freqInput = document.getElementById('freqInput');
+        const freqVal = document.getElementById('freqVal');
+        const scaleInput = document.getElementById('scaleInput');
+        const scaleVal = document.getElementById('scaleVal');
+        const pdfOpacityInput = document.getElementById('pdfOpacityInput');
+        const pdfOpacityVal = document.getElementById('pdfOpacityVal');
+        const patternSign = document.getElementById('patternSign');
+        const modeButtons = document.querySelectorAll('.btn-toggle');
+
+        const sliderSoftening = document.getElementById('slider-softening');
+        const sliderDt = document.getElementById('slider-dt');
+        const sliderMass = document.getElementById('slider-mass');
+        const displaySoftening = document.getElementById('display-softening');
+        const displayDt = document.getElementById('display-dt');
+        const displayMass = document.getElementById('display-mass');
+
+        const btnEuler = document.getElementById('btn-euler');
+        const btnLeapfrog = document.getElementById('btn-leapfrog');
+        const btnReset = document.getElementById('btn-reset');
+        const btnCollision = document.getElementById('btn-collision');
+        const pdfDoc1 = document.getElementById('pdfDoc1');
+        const pdfDoc2 = document.getElementById('pdfDoc2');
+
+        const diagR = document.getElementById('diag-r');
+        const diagEnergy = document.getElementById('diag-energy');
+        const diagVel = document.getElementById('diag-vel');
+        const statusBadge = document.getElementById('status-badge');
+
+        // State Machine
+        const state = {
+            frequency: 0.045,
+            scale: 1.0,
+            mode: 'alternating',
+            time: 0,
+            targetScale: 1.0,
+            targetFrequency: 0.045,
+            autoPilot: true,
+            autoTimer: 0,
+
+            // Hamiltonian Parameters
+            simMode: 'leapfrog',
+            epsilon: 0.0,
+            dt: 0.10,
+            mu: 15000,
+            engineCrashed: false,
+
+            // PDF Layer Settings
+            pdfOpacity: 0.45,
+            activePdfDoc: 1
+        };
+
+        let originX = window.innerWidth / 2;
+        let originY = window.innerHeight / 2;
+        let orbitalState = { x: 180, y: 0, vx: 0, vy: 8.5 };
+        const pathHistory = [];
+        const maxHistory = 350;
+
+        // Background Field Grid Vector Mapping
+        const bgFieldGrid = [];
+        const numGridPointsX = 36;
+        const numGridPointsY = 24;
+
+        function initBackgroundField() {
+            bgFieldGrid.length = 0;
+            const stepX = window.innerWidth / numGridPointsX;
+            const stepY = window.innerHeight / numGridPointsY;
+            for(let i = 0; i <= numGridPointsX; i++) {
+                for(let j = 0; j <= numGridPointsY; j++) {
+                    bgFieldGrid.push({
+                        baseX: i * stepX,
+                        baseY: j * stepY,
+                        currentX: i * stepX,
+                        currentY: j * stepY
+                    });
+                }
+            }
+        }
+
+        function handleResize() {
+            const dpr = window.devicePixelRatio || 1;
+            
+            pdfCanvas.width = window.innerWidth * dpr;
+            pdfCanvas.height = window.innerHeight * dpr;
+            pdfCtx.scale(dpr, dpr);
+
+            simCanvas.width = window.innerWidth * dpr;
+            simCanvas.height = window.innerHeight * dpr;
+            simCtx.scale(dpr, dpr);
+
+            originX = window.innerWidth / 2;
+            originY = window.innerHeight / 2;
+            initBackgroundField();
+            renderPdfDocumentOverlay();
+        }
+        window.addEventListener('resize', handleResize);
+
+        // PDF Document Render Engine (Anchored at 0,0)
+        function renderPdfDocumentOverlay() {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            pdfCtx.clearRect(0, 0, w, h);
+
+            pdfCtx.save();
+            pdfCtx.fillStyle = "rgba(10, 16, 28, 0.8)";
+            pdfCtx.fillRect(0, 0, w, h);
+
+            // PDF Page Margin Box Anchored at 0,0
+            const margin = 40;
+            pdfCtx.strokeStyle = "rgba(0, 255, 204, 0.2)";
+            pdfCtx.lineWidth = 1;
+            pdfCtx.strokeRect(margin, margin, w - margin * 2, h - margin * 2);
+
+            // Document Header Text Vector Elements
+            pdfCtx.fillStyle = "rgba(0, 255, 204, 0.6)";
+            pdfCtx.font = "600 12px monospace";
+            pdfCtx.fillText(state.activePdfDoc === 1 ? "TECHNICAL SPECIFICATION PAPER #408-B: CRYSTALLINE HAMILTONIAN LATTICE THEORY" : "SINGULARITY COLLAPSE EQUILIBRIUM & PLUMMER SOFTENING PROOF", margin + 20, margin + 35);
+
+            pdfCtx.fillStyle = "rgba(255, 255, 255, 0.25)";
+            pdfCtx.font = "10px monospace";
+            pdfCtx.fillText("DOCUMENT ANCHOR POINT: (0.00, 0.00) RADIAL VIEWPORT SYMMETRY", margin + 20, margin + 55);
+
+            // Document Vector Structural Mock Diagrams & Equations
+            const lineYStart = margin + 85;
+            pdfCtx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+            for (let i = 0; i < 22; i++) {
+                const y = lineYStart + i * 24;
+                if (y > h - margin - 40) break;
+
+                // Mock text lines
+                pdfCtx.beginPath();
+                pdfCtx.moveTo(margin + 20, y);
+                const lineWidth = (i % 3 === 0) ? (w - margin * 2 - 120) : ((i % 2 === 0) ? 380 : 260);
+                pdfCtx.lineTo(margin + 20 + lineWidth, y);
+                pdfCtx.stroke();
+            }
+
+            // Technical Equation Render
+            pdfCtx.fillStyle = "rgba(189, 0, 255, 0.5)";
+            pdfCtx.font = "italic 13px Georgia, serif";
+            pdfCtx.fillText("H(q, p) = ½ ||p||² - μ / √( ||q||² + ε² ) + ∑ [ sin(ωt - k·x) ]", margin + 20, lineYStart + 160);
+
+            // Vector Diagrams
+            pdfCtx.strokeStyle = "rgba(0, 255, 204, 0.25)";
+            pdfCtx.beginPath();
+            pdfCtx.arc(w - margin - 180, margin + 180, 80, 0, Math.PI * 2);
+            pdfCtx.stroke();
+            pdfCtx.beginPath();
+            pdfCtx.moveTo(w - margin - 260, margin + 180);
+            pdfCtx.lineTo(w - margin - 100, margin + 180);
+            pdfCtx.moveTo(w - margin - 180, margin + 100);
+            pdfCtx.lineTo(w - margin - 180, margin + 260);
+            pdfCtx.stroke();
+
+            pdfCtx.restore();
+        }
+
+        // Header & Side Panel Double Click Interaction Handlers
+        function togglePanelsLock() {
+            const isCollapsed = leftPanel.classList.contains('collapsed');
+            if (isCollapsed) {
+                leftPanel.classList.remove('collapsed');
+                rightPanel.classList.remove('collapsed');
+                leftPanel.classList.add('active');
+                rightPanel.classList.add('active');
+                systemToast.innerHTML = "System Protocol: <span>Side Panes Locked & Expanded</span>.";
+            } else {
+                leftPanel.classList.add('collapsed');
+                rightPanel.classList.add('collapsed');
+                leftPanel.classList.remove('active');
+                rightPanel.classList.remove('active');
+                systemToast.innerHTML = "System Protocol: <span>Side Panes Collapsed to Peek Margin</span>.";
+            }
+        }
+
+        topHeader.addEventListener('dblclick', togglePanelsLock);
+        leftHeaderBar.addEventListener('dblclick', togglePanelsLock);
+        rightHeaderBar.addEventListener('dblclick', togglePanelsLock);
+
+        // Control Interactivity
+        freqInput.addEventListener('input', (e) => {
+            state.targetFrequency = parseFloat(e.target.value);
+            freqVal.textContent = state.targetFrequency.toFixed(3) + ' Hz';
+        });
+
+        scaleInput.addEventListener('input', (e) => {
+            state.targetScale = parseFloat(e.target.value);
+            scaleVal.textContent = state.targetScale.toFixed(2) + 'x';
+        });
+
+        pdfOpacityInput.addEventListener('input', (e) => {
+            state.pdfOpacity = parseFloat(e.target.value);
+            pdfOpacityVal.textContent = Math.round(state.pdfOpacity * 100) + '%';
+            pdfCanvas.style.opacity = state.pdfOpacity;
+        });
+
+        pdfDoc1.addEventListener('click', () => {
+            state.activePdfDoc = 1;
+            pdfDoc1.classList.add('active');
+            pdfDoc2.classList.remove('active');
+            renderPdfDocumentOverlay();
+        });
+
+        pdfDoc2.addEventListener('click', () => {
+            state.activePdfDoc = 2;
+            pdfDoc2.classList.add('active');
+            pdfDoc1.classList.remove('active');
+            renderPdfDocumentOverlay();
+        });
+
+        modeButtons.forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mode = btn.getAttribute('data-mode');
+                state.mode = mode;
+                modeButtons.forEach(b => b.classList.toggle('active', b.getAttribute('data-mode') === mode));
+                if (mode === 'alternating') patternSign.textContent = '◊ ◈ ◊';
+                if (mode === 'hollow') patternSign.textContent = '◊ ◊ ◊';
+                if (mode === 'filled') patternSign.textContent = '◈ ◈ ◈';
+            });
+        });
+
+        autoPilotToggle.addEventListener('click', () => {
+            state.autoPilot = !state.autoPilot;
+            if (state.autoPilot) {
+                autoStatusText.textContent = "Auto";
+                systemToast.innerHTML = "System Protocol: <span>Auto-Pilot Active</span>.";
+            } else {
+                autoStatusText.textContent = "Manual";
+                systemToast.innerHTML = "System Protocol: <span>Manual Mode Engaged</span>.";
+            }
+        });
+
+        // Hamiltonian Controls
+        sliderSoftening.addEventListener('input', (e) => {
+            state.epsilon = parseFloat(e.target.value);
+            displaySoftening.innerText = state.epsilon.toFixed(2);
+        });
+        sliderDt.addEventListener('input', (e) => {
+            state.dt = parseFloat(e.target.value);
+            displayDt.innerText = state.dt.toFixed(2);
+        });
+        sliderMass.addEventListener('input', (e) => {
+            state.mu = parseInt(e.target.value);
+            displayMass.innerText = state.mu;
+        });
+
+        btnEuler.addEventListener('click', () => {
+            state.simMode = 'euler';
+            btnEuler.classList.add('active');
+            btnLeapfrog.classList.remove('active');
+        });
+        btnLeapfrog.addEventListener('click', () => {
+            state.simMode = 'leapfrog';
+            btnLeapfrog.classList.add('active');
+            btnEuler.classList.remove('active');
+        });
+
+        function resetVectorState() {
+            orbitalState.x = 180;
+            orbitalState.y = 0;
+            orbitalState.vx = 0;
+            orbitalState.vy = Math.sqrt(state.mu / 180);
+            pathHistory.length = 0;
+            state.engineCrashed = false;
+            statusBadge.className = "status-badge status-nominal";
+            statusBadge.innerText = "NOMINAL";
+        }
+        btnReset.addEventListener('click', resetVectorState);
+
+        btnCollision.addEventListener('click', () => {
+            const angle = Math.random() * Math.PI * 2;
+            const dist = 240;
+            orbitalState.x = Math.cos(angle) * dist;
+            orbitalState.y = Math.sin(angle) * dist;
+            const impactAngle = Math.atan2(-orbitalState.y, -orbitalState.x);
+            const speed = 5.5;
+            orbitalState.vx = Math.cos(impactAngle) * speed;
+            orbitalState.vy = Math.sin(impactAngle) * speed;
+            pathHistory.length = 0;
+            state.engineCrashed = false;
+            statusBadge.className = "status-badge status-nominal";
+            statusBadge.innerText = "NOMINAL";
+        });
+
+        simCanvas.addEventListener('mousedown', (e) => {
+            // Guard against clicking UI panels
+            const leftRect = leftPanel.getBoundingClientRect();
+            const rightRect = rightPanel.getBoundingClientRect();
+            if ((e.clientX <= leftRect.right) || (e.clientX >= rightRect.left)) return;
+
+            orbitalState.x = e.clientX - originX;
+            orbitalState.y = e.clientY - originY;
+            const r = Math.sqrt(orbitalState.x * orbitalState.x + orbitalState.y * orbitalState.y);
+            if (r > 5) {
+                const orbitalV = Math.sqrt(state.mu / r);
+                orbitalState.vx = -orbitalState.y / r * orbitalV;
+                orbitalState.vy = orbitalState.x / r * orbitalV;
+            } else {
+                orbitalState.vx = 0;
+                orbitalState.vy = 0;
+            }
+            pathHistory.length = 0;
+            state.engineCrashed = false;
+            statusBadge.className = "status-badge status-nominal";
+            statusBadge.innerText = "NOMINAL";
+        });
+
+        // Numerical Integration & Dynamic Simulation
+        function computeAcceleration(x, y) {
+            const rSq = x * x + y * y;
+            const softenedRadiusSq = rSq + (state.epsilon * state.epsilon);
+            const rMag = Math.sqrt(softenedRadiusSq);
+            if (rMag === 0) return { ax: NaN, ay: NaN, r: 0 };
+            const factor = -state.mu / (softenedRadiusSq * rMag);
+            return { ax: x * factor, ay: y * factor, r: Math.sqrt(rSq) };
+        }
+
+        function stepSimulation() {
+            if (state.engineCrashed) return;
+
+            if (state.simMode === 'euler') {
+                const accel = computeAcceleration(orbitalState.x, orbitalState.y);
+                if (isNaN(accel.ax) || isNaN(accel.ay)) { triggerCrash(); return; }
+                orbitalState.x += orbitalState.vx * state.dt;
+                orbitalState.y += orbitalState.vy * state.dt;
+                orbitalState.vx += accel.ax * state.dt;
+                orbitalState.vy += accel.ay * state.dt;
+            } else {
+                let accel = computeAcceleration(orbitalState.x, orbitalState.y);
+                if (isNaN(accel.ax) || isNaN(accel.ay)) { triggerCrash(); return; }
+                const vHalfX = orbitalState.vx + accel.ax * (state.dt / 2);
+                const vHalfY = orbitalState.vy + accel.ay * (state.dt / 2);
+                orbitalState.x += vHalfX * state.dt;
+                orbitalState.y += vHalfY * state.dt;
+                accel = computeAcceleration(orbitalState.x, orbitalState.y);
+                if (isNaN(accel.ax) || isNaN(accel.ay)) { triggerCrash(); return; }
+                orbitalState.vx = vHalfX + accel.ax * (state.dt / 2);
+                orbitalState.vy = vHalfY + accel.ay * (state.dt / 2);
+            }
+
+            if (isNaN(orbitalState.vx) || isNaN(orbitalState.vy)) triggerCrash();
+
+            pathHistory.push({ x: orbitalState.x, y: orbitalState.y });
+            if (pathHistory.length > maxHistory) pathHistory.shift();
+        }
+
+        function triggerCrash() {
+            state.engineCrashed = true;
+            statusBadge.className = "status-badge status-failed";
+            statusBadge.innerText = "CRASH (NaN/INF)";
+        }
+
+        function computeHamiltonianMetrics() {
+            const r = Math.sqrt(orbitalState.x * orbitalState.x + orbitalState.y * orbitalState.y);
+            const softenedR = Math.sqrt(r * r + state.epsilon * state.epsilon);
+            const vSq = orbitalState.vx * orbitalState.vx + orbitalState.vy * orbitalState.vy;
+            const kinetic = 0.5 * vSq;
+            const potential = -state.mu / (softenedR === 0 ? 0.0001 : softenedR);
+            const totalH = kinetic + potential;
+
+            diagR.innerText = r.toFixed(2);
+            diagEnergy.innerText = totalH.toFixed(2);
+            diagVel.innerText = `[${orbitalState.vx.toFixed(1)}, ${orbitalState.vy.toFixed(1)}]`;
+        }
+
+        function renderDiamondGeometry(c, x, y, radius) {
+            c.beginPath();
+            c.moveTo(x, y - radius);
+            c.lineTo(x + radius, y);
+            c.lineTo(x, y + radius);
+            c.lineTo(x - radius, y);
+            c.closePath();
+        }
+
+        function updateBackgroundFieldMatrix() {
+            for (let pt of bgFieldGrid) {
+                const dx = pt.baseX - originX;
+                const dy = pt.baseY - originY;
+                const distSq = dx * dx + dy * dy;
+                const gravityScaling = state.mu * 1.5;
+                const fieldSoftening = 3000 + (state.epsilon * state.epsilon * 15);
+                const shiftMagnitude = gravityScaling / (distSq + fieldSoftening);
+                pt.currentX = pt.baseX - dx * shiftMagnitude;
+                pt.currentY = pt.baseY - dy * shiftMagnitude;
+            }
+        }
+
+        function renderScene() {
+            if (state.autoPilot) {
+                state.autoTimer += 0.002;
+                state.targetScale = 1.1 + Math.sin(state.autoTimer * 1.2) * 0.45;
+                scaleInput.value = state.targetScale;
+                scaleVal.textContent = state.targetScale.toFixed(2) + 'x';
+
+                state.targetFrequency = 0.05 + Math.cos(state.autoTimer * 1.5) * 0.03;
+                freqInput.value = state.targetFrequency;
+                freqVal.textContent = state.targetFrequency.toFixed(3) + ' Hz';
+            }
+
+            state.scale += (state.targetScale - state.scale) * 0.06;
+            state.frequency += (state.targetFrequency - state.frequency) * 0.06;
+            state.time += state.frequency * 0.45;
+
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+
+            simCtx.fillStyle = 'rgba(4, 6, 10, 0.28)';
+            simCtx.fillRect(0, 0, width, height);
+
+            updateBackgroundFieldMatrix();
+
+            // Deformed Gravity Mesh
+            simCtx.strokeStyle = 'rgba(0, 255, 204, 0.04)';
+            simCtx.lineWidth = 1;
+
+            for (let i = 0; i <= numGridPointsX; i++) {
+                simCtx.beginPath();
+                for (let j = 0; j <= numGridPointsY; j++) {
+                    const idx = i * (numGridPointsY + 1) + j;
+                    if (bgFieldGrid[idx]) {
+                        if (j === 0) simCtx.moveTo(bgFieldGrid[idx].currentX, bgFieldGrid[idx].currentY);
+                        else simCtx.lineTo(bgFieldGrid[idx].currentX, bgFieldGrid[idx].currentY);
+                    }
+                }
+                simCtx.stroke();
+            }
+
+            for (let j = 0; j <= numGridPointsY; j++) {
+                simCtx.beginPath();
+                for (let i = 0; i <= numGridPointsX; i++) {
+                    const idx = i * (numGridPointsY + 1) + j;
+                    if (bgFieldGrid[idx]) {
+                        if (i === 0) simCtx.moveTo(bgFieldGrid[idx].currentX, bgFieldGrid[idx].currentY);
+                        else simCtx.lineTo(bgFieldGrid[idx].currentX, bgFieldGrid[idx].currentY);
+                    }
+                }
+                simCtx.stroke();
+            }
+
+            // Crystalline Expansion Matrix
+            const baseUnitSize = 42 * state.scale;
+            const spacingX = baseUnitSize * 1.5;
+            const spacingY = baseUnitSize * 0.866;
+            const cols = Math.ceil(width / spacingX) + 4;
+            const rows = Math.ceil(height / spacingY) + 4;
+            const startCol = -Math.ceil(cols / 2);
+            const endCol = Math.ceil(cols / 2);
+            const startRow = -Math.ceil(rows / 2);
+            const endRow = Math.ceil(rows / 2);
+
+            for (let r = startRow; r <= endRow; r++) {
+                for (let c = startCol; c <= endCol; c++) {
+                    let posX = originX + c * spacingX;
+                    if (Math.abs(r) % 2 === 1) posX += spacingX / 2;
+                    let posY = originY + r * spacingY;
+
+                    const dx = posX - originX;
+                    const dy = posY - originY;
+                    const distVec = Math.sqrt(dx * dx + dy * dy);
+                    const wavePhase = distVec * (0.012 / (state.scale * 0.8));
+                    const resonantScale = Math.sin(state.time - wavePhase);
+                    const absSizing = ((resonantScale + 1) / 2) * 0.8 + 0.2;
+                    const nodeRadius = (baseUnitSize * 0.4) * absSizing;
+
+                    if (nodeRadius <= 0.2) continue;
+
+                    let isFilled = (state.mode === 'filled') || (state.mode === 'alternating' && Math.abs(r + c) % 2 === 0);
+
+                    simCtx.save();
+                    renderDiamondGeometry(simCtx, posX, posY, nodeRadius);
+                    if (isFilled) {
+                        const grad = simCtx.createRadialGradient(posX, posY, 0.5, posX, posY, nodeRadius);
+                        grad.addColorStop(0, `rgba(189, 0, 255, ${0.35 + absSizing * 0.4})`);
+                        grad.addColorStop(1, `rgba(0, 255, 204, ${0.06 + absSizing * 0.2})`);
+                        simCtx.fillStyle = grad;
+                        simCtx.fill();
+                        simCtx.strokeStyle = `rgba(0, 255, 204, ${0.4 + absSizing * 0.4})`;
+                        simCtx.lineWidth = 0.8;
+                        simCtx.stroke();
+                    } else {
+                        simCtx.strokeStyle = `rgba(0, 255, 204, ${0.15 + absSizing * 0.55})`;
+                        simCtx.lineWidth = 1;
+                        simCtx.stroke();
+                    }
+                    simCtx.restore();
+                }
+            }
+
+            // Central Singularity Core
+            const radialPulse = 6 + Math.sin(Date.now() * 0.005) * 1.5;
+            const coreGlow = simCtx.createRadialGradient(originX, originY, 1, originX, originY, radialPulse * 3.5);
+            coreGlow.addColorStop(0, '#ffffff');
+            coreGlow.addColorStop(0.25, 'rgba(0, 255, 204, 0.9)');
+            coreGlow.addColorStop(0.65, 'rgba(255, 0, 119, 0.25)');
+            coreGlow.addColorStop(1, 'rgba(0,0,0,0)');
+
+            simCtx.fillStyle = coreGlow;
+            simCtx.beginPath();
+            simCtx.arc(originX, originY, radialPulse * 3.5, 0, Math.PI * 2);
+            simCtx.fill();
+
+            if (state.epsilon > 0) {
+                simCtx.strokeStyle = 'rgba(0, 255, 204, 0.25)';
+                simCtx.lineWidth = 1;
+                simCtx.setLineDash([4, 4]);
+                simCtx.beginPath();
+                simCtx.arc(originX, originY, state.epsilon, 0, Math.PI * 2);
+                simCtx.stroke();
+                simCtx.setLineDash([]);
+            }
+
+            // Orbital Trace Path
+            if (pathHistory.length > 1) {
+                simCtx.beginPath();
+                simCtx.moveTo(pathHistory[0].x + originX, pathHistory[0].y + originY);
+                for (let i = 1; i < pathHistory.length; i++) {
+                    simCtx.lineTo(pathHistory[i].x + originX, pathHistory[i].y + originY);
+                }
+                simCtx.strokeStyle = state.simMode === 'leapfrog' ? 'rgba(0, 255, 204, 0.7)' : 'rgba(255, 0, 119, 0.7)';
+                simCtx.lineWidth = 2;
+                simCtx.stroke();
+            }
+
+            // Orbital Body
+            if (!state.engineCrashed) {
+                simCtx.fillStyle = '#ffffff';
+                simCtx.shadowColor = state.simMode === 'leapfrog' ? '#00ffcc' : '#ff0077';
+                simCtx.shadowBlur = 12;
+                simCtx.beginPath();
+                simCtx.arc(orbitalState.x + originX, orbitalState.y + originY, 5, 0, Math.PI * 2);
+                simCtx.fill();
+                simCtx.shadowBlur = 0;
+            } else {
+                simCtx.fillStyle = '#ff3333';
+                simCtx.font = 'bold 12px monospace';
+                simCtx.fillText('⚡ SINGULARITY COLLAPSE', orbitalState.x + originX + 10, orbitalState.y + originY + 4);
+            }
+        }
+
+        function loop() {
+            for (let i = 0; i < 3; i++) stepSimulation();
+            computeHamiltonianMetrics();
+            renderScene();
+            requestAnimationFrame(loop);
+        }
+
+        // Initialize Engine
+        handleResize();
+        resetVectorState();
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
