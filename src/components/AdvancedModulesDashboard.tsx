@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Navigation, Shield, Compass, Cpu, Activity, Terminal, Upload, Network, Zap, Sparkles, Accessibility, Globe, Sigma, CloudCog, GitBranch, Hash } from 'lucide-react';
-import { routeOptimizer, OptimizedRouteResult } from '../modules/RouteOptimizationEngine';
+import { Navigation, Shield, Cpu, Activity, Terminal, Upload, Network, Zap, Sparkles, Accessibility, Globe, Sigma, CloudCog, GitBranch, Hash } from 'lucide-react';
+import { PredictiveRouteLogisticsDashboard } from './PredictiveRouteLogisticsDashboard';
 import { EntropyAreaChart } from './EntropyAreaChart';
 import { PrimeTerminalView } from './PrimeTerminalView';
 import { PolyglotGeminiIngestChatbox } from './PolyglotGeminiIngestChatbox';
@@ -46,22 +46,6 @@ export function AdvancedModulesDashboard({ onClose, initialTab = 'anomaly' }: Ad
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
-
-  // Route state
-  const waypoints = routeOptimizer.getWaypoints();
-  const [startId, setStartId] = useState('W1');
-  const [endId, setEndId] = useState('W5');
-  const [routeResult, setRouteResult] = useState<OptimizedRouteResult | null>(null);
-  const [trafficCongestion, setTrafficCongestion] = useState<number>(1.2);
-
-  const handleOptimizeRoute = () => {
-    const res = routeOptimizer.optimizeRoute(startId, endId, {
-      'W1->W2': trafficCongestion,
-      'W2->W3': trafficCongestion * 0.9,
-      'W4->W5': trafficCongestion * 1.1,
-    });
-    setRouteResult(res);
-  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
@@ -288,111 +272,7 @@ export function AdvancedModulesDashboard({ onClose, initialTab = 'anomaly' }: Ad
           ) : activeTab === 'catalan' ? (
             <CatalanAssociahedronSuite />
           ) : activeTab === 'route' ? (
-            <div className="space-y-6">
-              <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs text-cyan-300 flex items-center gap-2">
-                    <Compass className="w-4 h-4" /> CALCULUS MATRIX ROUTE SOLVER
-                  </span>
-                  <span className="font-mono text-[11px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/30">
-                    Jacobian &amp; Hessian Solver Ready
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 font-mono text-xs">
-                  <div>
-                    <label className="block text-white/60 mb-1">Start Waypoint</label>
-                    <select
-                      value={startId}
-                      onChange={(e) => setStartId(e.target.value)}
-                      className="w-full bg-black/60 border border-white/15 rounded-xl p-2.5 text-white focus:border-cyan-400 focus:outline-none"
-                    >
-                      {waypoints.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name} ({w.id})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-white/60 mb-1">Destination Waypoint</label>
-                    <select
-                      value={endId}
-                      onChange={(e) => setEndId(e.target.value)}
-                      className="w-full bg-black/60 border border-white/15 rounded-xl p-2.5 text-white focus:border-cyan-400 focus:outline-none"
-                    >
-                      {waypoints.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name} ({w.id})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-white/60 mb-1">Traffic Congestion Flux</label>
-                    <input
-                      type="range"
-                      min={0.8}
-                      max={3.0}
-                      step={0.1}
-                      value={trafficCongestion}
-                      onChange={(e) => setTrafficCongestion(parseFloat(e.target.value))}
-                      className="w-full mt-2 accent-cyan-400 cursor-pointer"
-                    />
-                    <div className="text-right text-[11px] text-cyan-300 mt-1">{trafficCongestion.toFixed(1)}x Factor</div>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleOptimizeRoute}
-                  className="w-full py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-black font-mono font-bold text-xs hover:brightness-110 transition-all shadow-[0_0_20px_rgba(0,255,204,0.3)] cursor-pointer"
-                >
-                  CALCULATE OPTIMAL PATH &amp; JACOBIAN COST TENSOR
-                </button>
-              </div>
-
-              {routeResult && (
-                <div className="p-5 rounded-2xl bg-cyan-500/10 border border-cyan-400/40 space-y-4 animate-fadeIn">
-                  <div className="flex items-center justify-between border-b border-cyan-400/20 pb-3">
-                    <span className="font-mono text-xs font-bold text-cyan-200">OPTIMIZED ROUTE METRICS</span>
-                    <span className="font-mono text-xs text-emerald-400">Confidence: {(routeResult.calculusConfidence * 100).toFixed(1)}%</span>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 font-mono text-center">
-                    <div className="p-3 rounded-xl bg-black/50 border border-white/10">
-                      <div className="text-white/50 text-[10px]">TOTAL DISTANCE</div>
-                      <div className="text-lg font-bold text-cyan-300 mt-1">{routeResult.totalDistanceKm} km</div>
-                    </div>
-                    <div className="p-3 rounded-xl bg-black/50 border border-white/10">
-                      <div className="text-white/50 text-[10px]">ESTIMATED ETA</div>
-                      <div className="text-lg font-bold text-emerald-300 mt-1">{routeResult.estimatedTimeMinutes} min</div>
-                    </div>
-                    <div className="p-3 rounded-xl bg-black/50 border border-white/10">
-                      <div className="text-white/50 text-[10px]">FUEL CONSUMPTION</div>
-                      <div className="text-lg font-bold text-amber-300 mt-1">{routeResult.fuelConsumptionLiters} L</div>
-                    </div>
-                    <div className="p-3 rounded-xl bg-black/50 border border-white/10">
-                      <div className="text-white/50 text-[10px]">CARBON FOOTPRINT</div>
-                      <div className="text-lg font-bold text-fuchsia-300 mt-1">{routeResult.carbonEmissionKg} kg</div>
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-black/60 border border-white/10 font-mono text-xs space-y-2">
-                    <div className="text-white/60 text-[11px]">Waypoint Sequence:</div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {routeResult.pathIds.map((id, idx) => (
-                        <span key={id} className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">
-                          {idx + 1}. {id}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+            <PredictiveRouteLogisticsDashboard />
           ) : activeTab === 'lattice' ? (
             <SphericalLatticeCryptoConsole />
           ) : activeTab === 'entropy' ? (

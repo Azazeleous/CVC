@@ -34,8 +34,17 @@ export interface SecureApiResponse {
   };
 }
 
+function createSessionCorrelationToken(): string {
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    return `sess-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+  }
+  return `sess-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 export class SecureApiPatternClient {
-  private runtimeToken: string = 'nexus-runtime-bearer-token-2026-secure';
+  private runtimeToken: string = createSessionCorrelationToken();
   private activeRegion: GatewayRegionHeader = 'gcp-us-east5';
 
   public setRuntimeToken(token: string) {

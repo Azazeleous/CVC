@@ -1,0 +1,49 @@
+{
+  "totalRequests": 0,
+  "deduplicatedCount": 0,
+  "lastRegion": "gcp-us-east5",
+  "journal": [],
+  "anomalyReports": [],
+  "dataLake": {
+    "clusterId": "central-datalake-us-core-01",
+    "mergedVectorClock": {},
+    "totalQcLdpcBitsCorrected": 0,
+    "totalRsBytesCorrected": 0,
+    "totalConflictsReconciled": 0,
+    "regionalWatermarks": {
+      "gcp-us-east5": {
+        "packetsIngested": 0,
+        "lastSyncAt": null,
+        "qcLdpcBitsCorrected": 0,
+        "rsBytesCorrected": 0,
+        "conflictsResolved": 0,
+        "status": "IDLE"
+      },
+      "aws-us-west-2": {
+        "packetsIngested": 0,
+        "lastSyncAt": null,
+        "qcLdpcBitsCorrected": 0,
+        "rsBytesCorrected": 0,
+        "conflictsResolved": 0,
+        "status": "IDLE"
+      },
+      "eu-sovereign-central": {
+        "packetsIngested": 0,
+        "lastSyncAt": null,
+        "qcLdpcBitsCorrected": 0,
+        "rsBytesCorrected": 0,
+        "conflictsResolved": 0,
+        "status": "IDLE"
+      },
+      "edge-field-mesh": {
+        "packetsIngested": 0,
+        "lastSyncAt": null,
+        "qcLdpcBitsCorrected": 0,
+        "rsBytesCorrected": 0,
+        "conflictsResolved": 0,
+        "status": "IDLE"
+      }
+    },
+    "conflictAuditLog": []
+  }
+}

@@ -5,6 +5,12 @@ import { promises as fs } from 'fs';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  routeOptimizer,
+  type DeliveryOrder,
+  type FleetVehicle,
+  type TimeWindowId,
+} from './src/modules/RouteOptimizationEngine';
 
 function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -1503,6 +1509,11 @@ async function startServer() {
     hmacSha256Hex: string;
     rsBlockLength: number;
     rsParitySymbols: number;
+    qcLdpcBlockCount: number;
+    qcLdpcCorrectedBits: number;
+    qcLdpcSyndromeWeight: number;
+    rsCorrectedBytes: number;
+    lakeConflictStatus: 'causal_advance' | 'concurrent_reconciled' | 'idempotent_replay';
     vectorClock: Record<string, number>;
     sha256Envelope: string;
     receivedAt: number;
@@ -1519,12 +1530,43 @@ async function startServer() {
     recordedAt: number;
   }
 
+  interface RegionalWatermark {
+    packetsIngested: number;
+    lastSyncAt: number | null;
+    qcLdpcBitsCorrected: number;
+    rsBytesCorrected: number;
+    conflictsResolved: number;
+    status: 'IN_SYNC' | 'IDLE';
+  }
+
+  interface DataLakeConflictAudit {
+    auditId: string;
+    conflictId: string;
+    region: CloudRegionId;
+    causalRelation: string;
+    resolutionStrategy: string;
+    mergedVectorClock: Record<string, number>;
+    resolvedFieldCount: number;
+    recordedAt: number;
+  }
+
+  interface GatewayDataLakeState {
+    clusterId: string;
+    mergedVectorClock: Record<string, number>;
+    totalQcLdpcBitsCorrected: number;
+    totalRsBytesCorrected: number;
+    totalConflictsReconciled: number;
+    regionalWatermarks: Record<CloudRegionId, RegionalWatermark>;
+    conflictAuditLog: DataLakeConflictAudit[];
+  }
+
   interface GatewayStoreRecord {
     totalRequests: number;
     deduplicatedCount: number;
     lastRegion: CloudRegionId;
     journal: GatewaySyncJournalEntry[];
     anomalyReports: GatewayAnomalyReport[];
+    dataLake: GatewayDataLakeState;
   }
 
   const gatewaySyncLogPath = path.join(sparsebundleRoot, 'gateway-sync-log.json');
@@ -1571,17 +1613,73 @@ async function startServer() {
     },
   ];
 
+  function createDefaultWatermarks(): Record<CloudRegionId, RegionalWatermark> {
+    return {
+      'gcp-us-east5': { packetsIngested: 0, lastSyncAt: null, qcLdpcBitsCorrected: 0, rsBytesCorrected: 0, conflictsResolved: 0, status: 'IDLE' },
+      'aws-us-west-2': { packetsIngested: 0, lastSyncAt: null, qcLdpcBitsCorrected: 0, rsBytesCorrected: 0, conflictsResolved: 0, status: 'IDLE' },
+      'eu-sovereign-central': { packetsIngested: 0, lastSyncAt: null, qcLdpcBitsCorrected: 0, rsBytesCorrected: 0, conflictsResolved: 0, status: 'IDLE' },
+      'edge-field-mesh': { packetsIngested: 0, lastSyncAt: null, qcLdpcBitsCorrected: 0, rsBytesCorrected: 0, conflictsResolved: 0, status: 'IDLE' },
+    };
+  }
+
+  function sanitizeVectorClock(raw: unknown): Record<string, number> {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 32)) {
+      const cleanKey = String(k).slice(0, 48);
+      const num = Number(v);
+      if (cleanKey && Number.isFinite(num) && num >= 0 && num <= 1_000_000) {
+        out[cleanKey] = Math.floor(num);
+      }
+    }
+    return out;
+  }
+
+  function mergeLakeVectorClocks(
+    lakeClock: Record<string, number>,
+    incomingClock: Record<string, number>
+  ): { merged: Record<string, number>; concurrent: boolean } {
+    const allKeys = new Set([...Object.keys(lakeClock), ...Object.keys(incomingClock)]);
+    let lakeAhead = false;
+    let incomingAhead = false;
+    const merged: Record<string, number> = {};
+    for (const k of allKeys) {
+      const lv = lakeClock[k] ?? 0;
+      const iv = incomingClock[k] ?? 0;
+      merged[k] = Math.max(lv, iv);
+      if (lv > iv) lakeAhead = true;
+      if (iv > lv) incomingAhead = true;
+    }
+    return { merged, concurrent: lakeAhead && incomingAhead };
+  }
+
   async function loadGatewayStore(): Promise<GatewayStoreRecord> {
     await ensureSparsebundleStore();
     try {
       const raw = await fs.readFile(gatewaySyncLogPath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<GatewayStoreRecord>;
+      const defaultWatermarks = createDefaultWatermarks();
+      const existingLake = parsed.dataLake;
       return {
         totalRequests: typeof parsed.totalRequests === 'number' ? parsed.totalRequests : 0,
         deduplicatedCount: typeof parsed.deduplicatedCount === 'number' ? parsed.deduplicatedCount : 0,
         lastRegion: parsed.lastRegion || 'gcp-us-east5',
         journal: Array.isArray(parsed.journal) ? parsed.journal.slice(-40) : [],
         anomalyReports: Array.isArray(parsed.anomalyReports) ? parsed.anomalyReports.slice(-30) : [],
+        dataLake: {
+          clusterId: existingLake?.clusterId || 'central-datalake-us-core-01',
+          mergedVectorClock: sanitizeVectorClock(existingLake?.mergedVectorClock),
+          totalQcLdpcBitsCorrected: Number(existingLake?.totalQcLdpcBitsCorrected) || 0,
+          totalRsBytesCorrected: Number(existingLake?.totalRsBytesCorrected) || 0,
+          totalConflictsReconciled: Number(existingLake?.totalConflictsReconciled) || 0,
+          regionalWatermarks: {
+            ...defaultWatermarks,
+            ...(existingLake?.regionalWatermarks || {}),
+          },
+          conflictAuditLog: Array.isArray(existingLake?.conflictAuditLog)
+            ? existingLake.conflictAuditLog.slice(-25)
+            : [],
+        },
       };
     } catch {
       const fresh: GatewayStoreRecord = {
@@ -1590,6 +1688,15 @@ async function startServer() {
         lastRegion: 'gcp-us-east5',
         journal: [],
         anomalyReports: [],
+        dataLake: {
+          clusterId: 'central-datalake-us-core-01',
+          mergedVectorClock: {},
+          totalQcLdpcBitsCorrected: 0,
+          totalRsBytesCorrected: 0,
+          totalConflictsReconciled: 0,
+          regionalWatermarks: createDefaultWatermarks(),
+          conflictAuditLog: [],
+        },
       };
       await fs.writeFile(gatewaySyncLogPath, JSON.stringify(fresh, null, 2), 'utf8');
       return fresh;
@@ -1618,6 +1725,7 @@ async function startServer() {
           journalCount: store.journal.length,
           anomalyReportsCount: store.anomalyReports.length,
         },
+        dataLake: store.dataLake,
         journal: store.journal.slice(-15).reverse(),
         anomalyReports: store.anomalyReports.slice(-10).reverse(),
       });
@@ -1640,29 +1748,44 @@ async function startServer() {
           ? idempotencyHeader.trim().slice(0, 96)
           : randomUUID();
 
-      const { packet, vectorClock } = (req.body || {}) as {
+      const { packet, vectorClock, eccTelemetry } = (req.body || {}) as {
         packet?: {
           id?: string;
           algorithm?: string;
           ivBase64?: string;
           rsEncodedBase64?: string;
+          qcLdpcEncodedBase64?: string;
+          qcLdpc?: {
+            blockCount?: number;
+            correctedBits?: number;
+            initialSyndromeWeight?: number;
+          };
           hmacSha256Hex?: string;
           rsBlockLength?: number;
           rsParitySymbols?: number;
+          correctedByteCount?: number;
         };
         vectorClock?: Record<string, number>;
+        eccTelemetry?: {
+          qcLdpcBlockCount?: number;
+          qcLdpcCorrectedBits?: number;
+          qcLdpcSyndromeWeight?: number;
+          rsCorrectedBytes?: number;
+        };
       };
 
       if (
         !packet ||
         typeof packet.id !== 'string' ||
+        packet.id.length > 128 ||
         typeof packet.ivBase64 !== 'string' ||
         typeof packet.rsEncodedBase64 !== 'string' ||
-        typeof packet.hmacSha256Hex !== 'string'
+        typeof packet.hmacSha256Hex !== 'string' ||
+        !/^[a-fA-F0-9]{64}$/.test(packet.hmacSha256Hex)
       ) {
         return res.status(400).json({
           success: false,
-          error: 'Malformed E2E encrypted RS(n,k) packet payload.',
+          error: 'Malformed E2E encrypted RS(n,k) + QC-LDPC packet payload or invalid HMAC-SHA256 digest.',
         });
       }
 
@@ -1679,8 +1802,47 @@ async function startServer() {
           deduplicated: true,
           ackId: existing.ackId,
           entry: existing,
+          dataLake: store.dataLake,
         });
       }
+
+      const cleanClock = sanitizeVectorClock(vectorClock);
+      const { merged: nextLakeClock, concurrent } = mergeLakeVectorClocks(
+        store.dataLake.mergedVectorClock,
+        cleanClock
+      );
+      store.dataLake.mergedVectorClock = nextLakeClock;
+
+      const qcLdpcBlockCount = Math.max(
+        0,
+        Math.min(10000, Number(eccTelemetry?.qcLdpcBlockCount ?? packet.qcLdpc?.blockCount ?? 0) || 0)
+      );
+      const qcLdpcCorrectedBits = Math.max(
+        0,
+        Math.min(10000, Number(eccTelemetry?.qcLdpcCorrectedBits ?? packet.qcLdpc?.correctedBits ?? 0) || 0)
+      );
+      const qcLdpcSyndromeWeight = Math.max(
+        0,
+        Math.min(10000, Number(eccTelemetry?.qcLdpcSyndromeWeight ?? packet.qcLdpc?.initialSyndromeWeight ?? 0) || 0)
+      );
+      const rsCorrectedBytes = Math.max(
+        0,
+        Math.min(10000, Number(eccTelemetry?.rsCorrectedBytes ?? packet.correctedByteCount ?? 0) || 0)
+      );
+
+      const wm = store.dataLake.regionalWatermarks[region];
+      wm.packetsIngested += 1;
+      wm.lastSyncAt = Date.now();
+      wm.qcLdpcBitsCorrected += qcLdpcCorrectedBits;
+      wm.rsBytesCorrected += rsCorrectedBytes;
+      wm.status = 'IN_SYNC';
+      if (concurrent) {
+        wm.conflictsResolved += 1;
+        store.dataLake.totalConflictsReconciled += 1;
+      }
+
+      store.dataLake.totalQcLdpcBitsCorrected += qcLdpcCorrectedBits;
+      store.dataLake.totalRsBytesCorrected += rsCorrectedBytes;
 
       const ackId = `ack-${region}-${Date.now().toString(36)}`;
       const sha256Envelope = createHash('sha256')
@@ -1691,12 +1853,17 @@ async function startServer() {
         ackId,
         idempotencyKey,
         region,
-        packetId: packet.id,
-        algorithm: packet.algorithm || 'AES-256-GCM + RS-GF(256)',
+        packetId: packet.id.slice(0, 96),
+        algorithm: (packet.algorithm || 'AES-256-GCM + RS-GF(256) + QC-LDPC(112,64)').slice(0, 80),
         hmacSha256Hex: packet.hmacSha256Hex,
-        rsBlockLength: Number(packet.rsBlockLength) || 0,
-        rsParitySymbols: Number(packet.rsParitySymbols) || 8,
-        vectorClock: vectorClock && typeof vectorClock === 'object' ? vectorClock : {},
+        rsBlockLength: Math.max(0, Number(packet.rsBlockLength) || 0),
+        rsParitySymbols: Math.max(0, Number(packet.rsParitySymbols) || 8),
+        qcLdpcBlockCount,
+        qcLdpcCorrectedBits,
+        qcLdpcSyndromeWeight,
+        rsCorrectedBytes,
+        lakeConflictStatus: concurrent ? 'concurrent_reconciled' : 'causal_advance',
+        vectorClock: cleanClock,
         sha256Envelope,
         receivedAt: Date.now(),
       };
@@ -1709,7 +1876,47 @@ async function startServer() {
         deduplicated: false,
         ackId,
         entry,
+        dataLake: store.dataLake,
       });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/gateway/reconcile', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        region?: string;
+        conflictId?: string;
+        causalRelation?: string;
+        resolutionStrategy?: string;
+        mergedVectorClock?: Record<string, number>;
+        resolvedFieldCount?: number;
+      };
+      const region: CloudRegionId = isValidCloudRegion(body.region) ? body.region : 'gcp-us-east5';
+      const cleanClock = sanitizeVectorClock(body.mergedVectorClock);
+      const store = await loadGatewayStore();
+      const { merged } = mergeLakeVectorClocks(store.dataLake.mergedVectorClock, cleanClock);
+      store.dataLake.mergedVectorClock = merged;
+      store.dataLake.totalConflictsReconciled += 1;
+      store.dataLake.regionalWatermarks[region].conflictsResolved += 1;
+      store.dataLake.regionalWatermarks[region].lastSyncAt = Date.now();
+      store.dataLake.regionalWatermarks[region].status = 'IN_SYNC';
+
+      const audit: DataLakeConflictAudit = {
+        auditId: `lake-crdt-${Date.now().toString(36)}`,
+        conflictId: typeof body.conflictId === 'string' ? body.conflictId.slice(0, 64) : `crdt-${Date.now().toString(36)}`,
+        region,
+        causalRelation: typeof body.causalRelation === 'string' ? body.causalRelation.slice(0, 48) : 'concurrent-diverged',
+        resolutionStrategy:
+          typeof body.resolutionStrategy === 'string' ? body.resolutionStrategy.slice(0, 48) : 'crdt_field_lww_merge',
+        mergedVectorClock: merged,
+        resolvedFieldCount: Math.max(0, Math.min(200, Number(body.resolvedFieldCount) || 0)),
+        recordedAt: Date.now(),
+      };
+      store.dataLake.conflictAuditLog = [...store.dataLake.conflictAuditLog, audit].slice(-25);
+      await fs.writeFile(gatewaySyncLogPath, JSON.stringify(store, null, 2), 'utf8');
+      return res.json({ success: true, audit, dataLake: store.dataLake });
     } catch (err) {
       return res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -1734,6 +1941,156 @@ async function startServer() {
       res.json({ success: true, report });
     } catch (err) {
       res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ============================================================================
+  // Predictive Route Optimization & Fleet Load Balancing REST API
+  // ============================================================================
+  function parseTimeWindow(val: unknown): TimeWindowId {
+    if (val === 'off_peak' || val === 'morning_rush' || val === 'midday' || val === 'evening_rush') {
+      return val;
+    }
+    return 'midday';
+  }
+
+  function sanitizeTrafficMap(raw: unknown): Record<string, number> {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 64)) {
+      const key = String(k).slice(0, 32);
+      const num = Number(v);
+      if (key && Number.isFinite(num)) {
+        out[key] = Math.max(0.6, Math.min(3.5, num));
+      }
+    }
+    return out;
+  }
+
+  app.get('/api/logistics/network', (_req, res) => {
+    try {
+      res.json({
+        success: true,
+        waypoints: routeOptimizer.getWaypoints(),
+        edges: routeOptimizer.getEdges(),
+        defaultFleet: routeOptimizer.getDefaultFleet(),
+        defaultOrders: routeOptimizer.getDefaultOrders(),
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/logistics/vrp-matrix', (req, res) => {
+    try {
+      const body = (req.body || {}) as { mode?: string };
+      const mode =
+        body.mode === 'air_freight' || body.mode === 'oceanic_cargo' || body.mode === 'intermodal'
+          ? body.mode
+          : 'air_freight';
+      const matrix = routeOptimizer.computeGlobalVrpMatrix(mode);
+      return res.json({ success: true, vrpMatrix: matrix });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/logistics/optimize-route', (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        startId?: string;
+        endId?: string;
+        realtimeTraffic?: Record<string, number>;
+        timeWindow?: string;
+        payloadKg?: number;
+        vehicleBaseFuelLPer100Km?: number;
+        fuelWeight?: number;
+      };
+
+      const validIds = new Set(routeOptimizer.getWaypoints().map((w) => w.id));
+      const startId = typeof body.startId === 'string' && validIds.has(body.startId) ? body.startId : '';
+      const endId = typeof body.endId === 'string' && validIds.has(body.endId) ? body.endId : '';
+
+      if (!startId || !endId) {
+        return res.status(400).json({
+          success: false,
+          error: `startId and endId must be valid waypoint IDs (${Array.from(validIds).join(', ')}).`,
+        });
+      }
+
+      const traffic = sanitizeTrafficMap(body.realtimeTraffic);
+      const result = routeOptimizer.optimizeRoute(startId, endId, traffic, {
+        timeWindow: parseTimeWindow(body.timeWindow),
+        payloadKg: Number.isFinite(Number(body.payloadKg)) ? Number(body.payloadKg) : 850,
+        vehicleBaseFuelLPer100Km: Number.isFinite(Number(body.vehicleBaseFuelLPer100Km))
+          ? Number(body.vehicleBaseFuelLPer100Km)
+          : 14.5,
+        fuelWeight: Number.isFinite(Number(body.fuelWeight)) ? Number(body.fuelWeight) : 1.0,
+      });
+
+      return res.json({ success: true, route: result });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/logistics/fleet-balance', (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        vehicles?: unknown[];
+        orders?: unknown[];
+        realtimeTraffic?: Record<string, number>;
+        timeWindow?: string;
+      };
+
+      const validIds = new Set(routeOptimizer.getWaypoints().map((w) => w.id));
+      const rawVehicles = Array.isArray(body.vehicles) ? body.vehicles.slice(0, 20) : routeOptimizer.getDefaultFleet();
+      const rawOrders = Array.isArray(body.orders) ? body.orders.slice(0, 60) : routeOptimizer.getDefaultOrders();
+
+      const vehicles: FleetVehicle[] = rawVehicles
+        .map((v, idx) => {
+          const obj = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+          const depotId = typeof obj.depotId === 'string' && validIds.has(obj.depotId) ? obj.depotId : 'W1';
+          return {
+            id: typeof obj.id === 'string' ? obj.id.slice(0, 32) : `FLT-${idx + 1}`,
+            name: typeof obj.name === 'string' ? obj.name.slice(0, 64) : `Fleet Unit #${idx + 1}`,
+            driverName: typeof obj.driverName === 'string' ? obj.driverName.slice(0, 64) : `Driver ${idx + 1}`,
+            depotId,
+            maxPayloadKg: Math.max(100, Math.min(30000, Number(obj.maxPayloadKg) || 1500)),
+            maxVolumeM3: Math.max(1, Math.min(120, Number(obj.maxVolumeM3) || 15)),
+            baseFuelLPer100Km: Math.max(4, Math.min(45, Number(obj.baseFuelLPer100Km) || 13.5)),
+            vehicleTareKg: Math.max(1200, Math.min(15000, Number(obj.vehicleTareKg) || 3000)),
+          };
+        })
+        .filter((v) => v.maxPayloadKg > 0);
+
+      const orders: DeliveryOrder[] = rawOrders.map((o, idx) => {
+        const obj = (o && typeof o === 'object' ? o : {}) as Record<string, unknown>;
+        const stopId = typeof obj.stopId === 'string' && validIds.has(obj.stopId) ? obj.stopId : 'W5';
+        const priority =
+          obj.priority === 'cold_chain' || obj.priority === 'express' || obj.priority === 'standard'
+            ? obj.priority
+            : 'standard';
+        return {
+          orderId: typeof obj.orderId === 'string' ? obj.orderId.slice(0, 32) : `ORD-${idx + 1}`,
+          stopId,
+          customer: typeof obj.customer === 'string' ? obj.customer.slice(0, 64) : `Stop ${stopId}`,
+          weightKg: Math.max(1, Math.min(15000, Number(obj.weightKg) || 250)),
+          volumeM3: Math.max(0.1, Math.min(60, Number(obj.volumeM3) || 2.5)),
+          priority,
+          slaMinutes: Math.max(10, Math.min(480, Number(obj.slaMinutes) || 45)),
+        };
+      });
+
+      if (vehicles.length === 0) {
+        return res.status(400).json({ success: false, error: 'At least one valid fleet vehicle is required.' });
+      }
+
+      const traffic = sanitizeTrafficMap(body.realtimeTraffic);
+      const balance = routeOptimizer.balanceFleetLoad(vehicles, orders, traffic, parseTimeWindow(body.timeWindow));
+      return res.json({ success: true, balance });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
     }
   });
 
